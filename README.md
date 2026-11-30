@@ -3,8 +3,8 @@
 Comparison of the **PhysX** and **Newton (MuJoCo-Warp)** physics backends in
 **Isaac Lab 3.0**, on the stock `Isaac-Velocity-Flat-Unitree-Go2-v0` RL locomotion
 task, on a single consumer Blackwell-architecture NVIDIA GPU. With stock configs,
-Newton steps about 2x faster than PhysX (1.93x at 2048 envs) and trains 1.64x
-faster end to end. The reward comparison covers the committed run, where the
+Newton steps about 2x faster than PhysX (1.93x at 2048 envs) and has 1.64x
+higher end-to-end training throughput. The reward comparison covers the committed run, where the
 PhysX arm includes startup material and base-mass randomization that the Newton
 arm lacks (see [Limitations](#limitations)).
 
@@ -29,7 +29,7 @@ Three things are measured:
 | Pure-step throughput @4096 envs (env-steps/s) | 371,229 ± 18,567 | 732,796 ± 62,073 | **1.97x** |
 | End-to-end training fps, IQM over 10 seeds | 147,155 | 241,070 | **1.64x** |
 | Training wall-clock, mean of 10 runs (s) | 115.7 | 79.3 | **1.46x** |
-| Per-process VRAM, training peak, stock configs (MiB) | 3247 | 617 | **5.3x** |
+| Per-process VRAM, training peak, stock configs, reflecting stock buffer sizing (MiB) | 3247 | 617 | **5.3x** |
 | Final reward @300 iters, IQM [95% CI], arms as configured (mean±std: 29.8±2.7 / 19.6±3.5) | 30.4 [28.7, 31.1] | 19.5 [16.8, 22.4] | - |
 
 ![scaling](results/strengthen/fig_scaling.png)
@@ -85,7 +85,7 @@ extracts, JSON, CSV): never stdout, which Kit captures. Version capture
 
 - Scope: single task (Go2 flat velocity), single robot, single GPU, Isaac Lab 3.0.
   The Newton backend in Isaac Lab 3.0 is experimental, so numbers will move as it
-  matures. All results come from Isaac Lab simulation.
+  matures. All results and claims are about Isaac Lab simulation.
 - Config mismatch: the resolved training configs differ outside the backend
   selector. Startup material and base-mass randomization are present only in the
   PhysX arm

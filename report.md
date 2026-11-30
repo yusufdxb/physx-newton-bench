@@ -113,7 +113,7 @@ see Limitations).
 | training fps, IQM [95% CI] | 147,155 [145,943, 148,544] | 241,070 [240,527, 242,441] |
 | training fps, mean ± std over seeds | 147,187 ± 2,203 | 241,608 ± 2,195 |
 | total wall per run, mean ± std (s) | 115.7 ± 1.8 | 79.3 ± 0.4 |
-| per-process VRAM peak, mean (MiB) | 3247 | 617 |
+| per-process VRAM peak, mean, stock-config buffer sizing (MiB) | 3247 | 617 |
 | final reward @300 iters, IQM [95% CI] | 30.36 [28.71, 31.09] | 19.48 [16.77, 22.36] |
 | final reward @300 iters, mean ± std | 29.78 ± 2.65 | 19.63 ± 3.45 |
 
@@ -137,7 +137,7 @@ backend-independent. Quote whichever matches your workload; both are real.
   iterations, then diverge; PhysX converges to a clearly higher reward on this
   asset (non-overlapping CIs at iteration 300).
 - Interpretation: the curves compare the two committed arms. Section 4 shows the
-  two backends integrate different dynamics, and the arms also differ in their
+  two backends can integrate different dynamics (one open-loop action tape), and the arms also differ in their
   event configuration (see Limitations). An asymptotic-quality comparison is on
   the Roadmap.
 
@@ -180,7 +180,7 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
 
 Consequence for RL: the reward gap in section 3 is consistent with policies
 trained under one backend experiencing materially different contact dynamics
-than under the other. Cross-backend transfer requires re-validation.
+than under the other. Cross-backend and sim-to-real transfer require re-validation.
 
 ## Roadmap
 

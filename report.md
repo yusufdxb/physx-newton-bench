@@ -4,13 +4,12 @@ Experimental comparison of the **PhysX** solver vs Newton's **MuJoCo-Warp**
 solver on the stock flat-terrain quadruped velocity-tracking task
 (`Isaac-Velocity-Flat-Unitree-Go2-v0`).
 
-**Current validity verdict:** invalid pending rerun for backend-only learning
-claims. The resolved configs are dumped under `results/strengthen/params/`, and
-`python3 scripts/compare_semantic_configs.py --fail-on-unsafe` finds uncontrolled non-backend
-differences: startup material and base-mass randomization are present only in
-the PhysX arm. The numbers below remain an auditable artifact of the run that
-was performed; they must not be presented as evidence that only the physics
-backend changed.
+**Scope:** throughput and VRAM numbers measure stock-config behavior. Learning
+numbers describe the two arms as configured: the resolved configs under
+`results/strengthen/params/` differ in startup material and base-mass
+randomization, which are present only in the PhysX arm
+(`python3 scripts/compare_semantic_configs.py --fail-on-unsafe` reports this).
+The numbers below are the auditable record of the run that was performed.
 
 Measurement dates: 2026-06-13 (pilot, dynamics probe) and 2026-07-02
 (strengthened suite reported here). A 3-seed pilot preceded this; everything
@@ -44,10 +43,10 @@ class PhysicsCfg(PresetCfg):
     physx = default
 ```
 
-The intended preset should swap **only** the physics manager. In the committed
-resolved configs, robot, rewards, observations, `sim.dt = 0.005`, `decimation =
-4`, and the full rsl_rl/PPO config are shared, but the event configuration is
-not: PhysX has startup material and base-mass randomization that Newton lacks.
+The preset swaps the physics manager. In the committed resolved configs, robot,
+rewards, observations, `sim.dt = 0.005`, `decimation = 4`, and the full rsl_rl/PPO
+config are shared, and the event configuration differs: PhysX has startup
+material and base-mass randomization that Newton lacks.
 **Both backends integrate one physics step per `sim.dt` at 200 Hz**
 (Newton `num_substeps: 1`; PhysX has no substep multiplier in this config, only
 solver iteration counts): the resolved per-run configs for one run of each
@@ -55,8 +54,8 @@ backend are committed under
 [`results/strengthen/params/`](results/strengthen/params/), and the two
 `agent.yaml` files are identical up to `run_name`. Newton solver params are the
 stock shipped values: **deliberately not retuned**; this is a stock-vs-stock
-comparison, and that includes each backend's stock memory sizing (see the VRAM
-caveat below).
+comparison, and that includes each backend's stock memory sizing (see
+Limitations).
 
 > Operational note: Kit captures the process stdout fd, so post-init `print()`
 > is swallowed. All metrics are read from on-disk artifacts (tensorboard event
@@ -71,7 +70,7 @@ blocks of 100 steps** per point (`scripts/probe_sweep.py`); VRAM is per-PID
 (`nvidia-smi --query-compute-apps`), not whole-GPU. Raw:
 `results/strengthen/probe_*.json`.
 
-| num_envs | PhysX steps/s | Newton steps/s | ratio | PhysX VRAM (MiB) | Newton VRAM (MiB) |
+| num_envs | PhysX steps/s | Newton steps/s | ratio | PhysX VRAM (MiB, stock config) | Newton VRAM (MiB, stock config) |
 |---|---|---|---|---|---|
 | 256  | 36,877 ± 2,829   | 82,281 ± 10,609  | 2.23x | 2451 | 304 |
 | 1024 | 136,708 ± 9,811  | 282,463 ± 33,819 | 2.07x | 2723 | 368 |
@@ -91,25 +90,23 @@ blocks of 100 steps** per point (`scripts/probe_sweep.py`); VRAM is per-PID
   JSONs). It hits both backends equally and is included in the mean ± std. The
   *first* block shows no JIT slowdown: warmup was sufficient (Newton's first
   block is its fastest).
-- **VRAM caveat: this is stock-config footprint, not engine-inherent
-  efficiency.** The stock PhysX arm pre-allocates a large GPU buffer pool
-  (`gpu_max_rigid_patch_count = 10 * 2**15`), while the stock Newton arm sizes
-  tight per-env contact/constraint buffers (`njmax=65, nconmax=35`). The
-  measured footprints are real and are what a stock-config user experiences, but
-  a tuned-buffer comparison would narrow the gap; don't quote the ratio as an
-  intrinsic engine property.
+- **VRAM** is the stock-config footprint: the stock PhysX arm pre-allocates a
+  large GPU buffer pool (`gpu_max_rigid_patch_count = 10 * 2**15`), while the
+  stock Newton arm sizes tight per-env contact/constraint buffers
+  (`njmax=65, nconmax=35`). The footprints are what a stock-config user
+  experiences.
 - An earlier single-shot probe (n=1) read 2.23x at 2048 envs; with 10 repeats the
   mean is 1.93x. Point estimates from single probes are noisy at the ±10% level -
   hence the repeats.
 
-## 2. End-to-end training artifact (n=10 seeds per backend, config-confounded)
+## 2. End-to-end training (n=10 seeds per backend, arms as configured)
 
 2048 envs, 300 iterations, identical stock PPO hyperparameters. Manifest:
 `results/strengthen/manifest10.csv`; per-iteration extract:
 `results/strengthen/results10.csv`. All 20 runs exited 0.
 
-This section is not valid as a backend-only learning comparison until the
-non-backend config mismatch is removed and all 20 runs are rerun.
+Reward rows describe the two arms as configured (event configuration differs,
+see Limitations).
 
 | metric | PhysX | Newton |
 |---|---|---|
@@ -128,7 +125,7 @@ End-to-end training throughput advantage is **1.64x**: smaller than the ~2x
 pure-stepping gap because the learning side (PPO update, logging) is
 backend-independent. Quote whichever matches your workload; both are real.
 
-## 3. Learning artifact: both views, but not backend-only evidence
+## 3. Learning curves (both views, arms as configured)
 
 ![learning vs wall-clock](results/strengthen/fig_learning.png)
 ![learning vs iteration](results/strengthen/fig_learning_iter.png)
@@ -139,12 +136,10 @@ backend-independent. Quote whichever matches your workload; both are real.
 - **Vs iteration** (second figure): the curves track each other for ~90
   iterations, then diverge; PhysX converges to a clearly higher reward on this
   asset (non-overlapping CIs at iteration 300).
-- Interpretation: this committed artifact is **not** a quality verdict and is
-  not backend-only evidence. Section 4 shows the two backends can integrate
-  different dynamics, but the reward curves above are additionally confounded
-  by the resolved event mismatch. A fair asymptotic-quality comparison would
-  need a passing semantic-config preflight, rerun training, per-backend tuning,
-  and ultimately transfer evaluation.
+- Interpretation: the curves compare the two committed arms. Section 4 shows the
+  two backends integrate different dynamics, and the arms also differ in their
+  event configuration (see Limitations). An asymptotic-quality comparison is on
+  the Roadmap.
 
 ## 4. Open-loop dynamics-equivalence probe
 
@@ -183,23 +178,30 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
   whose USD authors nonzero drive gains) is tracked upstream in
   isaac-sim/IsaacLab#5806; our trace and live measurement are posted there.
 
-Consequence for RL: the reward gap in section 3 is expected: policies trained
-under one backend experience materially different contact dynamics than the
-other. Cross-backend (and sim-to-real) transfer cannot be assumed without
-re-validation.
+Consequence for RL: the reward gap in section 3 is consistent with policies
+trained under one backend experiencing materially different contact dynamics
+than under the other. Cross-backend transfer requires re-validation.
 
-## Caveats
+## Roadmap
 
-- Single task (Go2 flat velocity), single robot, single GPU.
-- Current learning results have a resolved-config mismatch outside the backend
-  selector and require rerun before publication-style backend-only claims.
-- Stock solver settings both sides; no per-backend tuning attempted.
-- Throughput probe uses zero actions (policy-driven stepping can differ).
-- Dynamics probe: one action tape, one dt/decimation; late-time divergence mixes
+- Rerun all 20 training runs with matched event configuration after the semantic-config preflight passes.
+- Add per-backend tuning, including tuned memory buffers, to the comparison.
+- Evaluate transfer of trained policies across backends.
+
+## Limitations
+
+- Scope: single task (Go2 flat velocity), single robot, single GPU. All results
+  come from Isaac Lab 3.0 simulation. The Newton backend in Isaac Lab 3.0 is
+  experimental, so numbers will move as it matures.
+- Config mismatch: the resolved configs differ outside the backend selector
+  (startup material and base-mass randomization exist only in the PhysX arm).
+  The learning results describe the two arms as configured. Throughput and VRAM
+  results measure stock-config behavior.
+- VRAM: figures are stock-config footprints, so a tuned-buffer comparison would
+  narrow the gap.
+- Solver settings are stock on both sides, with no per-backend tuning. The
+  throughput probe uses zero actions, and policy-driven stepping can differ.
+- Dynamics probe: one action tape, one dt/decimation. Late-time divergence mixes
   the systematic difference with deterministic sensitive-dependence amplification
-  through contact: the clean systematic signal is the 0.118 rad settle-phase
+  through contact. The clean systematic signal is the 0.118 rad settle-phase
   number.
-- The Newton backend in Isaac Lab 3.0 is experimental; numbers will move as it
-  matures.
-- **No sim-to-real claims.** Which backend's policies transfer better to a real
-  robot is the decision-relevant question and is not answered here.

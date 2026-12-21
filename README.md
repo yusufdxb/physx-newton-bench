@@ -41,8 +41,8 @@ Three things are measured:
   matches your workload.
 - In the committed run, at equal wall-clock Newton is ahead, and at equal
   iterations PhysX converges higher (see both learning-curve figures in
-  [report.md](report.md)). The reward gap describes the two arms as configured;
-  the backend-only value comes from the rerun described under Roadmap.
+  [report.md](report.md)). The reward gap describes the two arms as configured.
+  No backend-only value has been measured.
 - Newton's near-flat memory curve (304→566 MiB while quadrupling envs, vs
   2451→3553 MiB for PhysX) directly buys `num_envs` headroom on
   memory-constrained GPUs. The VRAM figures are stock-config footprints: the
@@ -51,7 +51,74 @@ Three things are measured:
   per-env buffers (`njmax=65, nconmax=35`). See Limitations in
   [report.md](report.md).
 
-## Reproduce
+## Matched-config gate
+
+The committed numbers above come from stock configs and are not a matched comparison.
+For a rerun, `scripts/run_benchmark.py` resolves the configs each run would use from the
+installed Isaac Lab, and refuses to train unless the PhysX and Newton arms match:
+
+- each arm must equal the reference configs in `configs/resolved/` value by value, apart
+  from seed, env count, iteration count (checked against the request) and output labels,
+  so a setting only one engine reads cannot change unnoticed, even in both arms at once;
+- the two arms must be identical outside the values that cannot match because the
+  engines differ (solver blocks, contact sensor class), which
+  [`configs/presets/matched_without_dr.yaml`](configs/presets/matched_without_dr.yaml)
+  lists, along with values such as articulation iteration counts that are identical on
+  paper but read by PhysX only;
+- all seeds of a sweep must share one config, or nothing is pooled;
+- the control checks are made by the validity layer of
+  [`ivf`](https://github.com/yusufdxb/ivf), pinned by commit in `pyproject.toml`;
+- the configs a run dumps are checked again, and analysis re-checks them before it
+  writes a summary.
+
+A match covers configuration only. It cannot show USD-derived joint properties, how each
+engine imports collision geometry and friction, or solver convergence; the preset lists
+these under `unverifiable`.
+
+Checked so far (configs resolved on CPU by Isaac Lab `a4a7602f`, no simulation):
+
+| input | result | file |
+|---|---|---|
+| preset overrides, seeds 0 to 9 | 10 of 10 pairs match | `results/parity/resolve_only_all_seeds.json` |
+| July stock configs, seed 0 | refused: startup mass and material randomization | `results/parity/july_stock_s0.json` |
+
+```bash
+uv sync
+uv run pytest
+uv run python scripts/config_validator.py --params-dir configs/resolved              # exit 0
+uv run python scripts/config_validator.py --params-dir results/strengthen/params     # exit 2
+uv run python scripts/run_benchmark.py --plan                                        # print commands
+```
+
+### Matched rerun (not run)
+
+No number in this repository comes from it. On an otherwise idle GPU, with Isaac Lab
+`a4a7602f` (and `tensorboard` in its environment):
+
+```bash
+ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python scripts/run_matched.sh
+```
+
+| arm | runs per backend |
+|---|---|
+| training, 2048 envs, 300 iterations, seeds 0 to 9, leading backend alternates | 10 |
+| open-loop tape, 300 steps: 1 nominal, 8 with initial joint offsets in +-1e-4 rad | 9 |
+
+Fixed before any run:
+
+- throughput is mean fps per run without the first 10 iterations, as IQM over seeds;
+  reward is the last iteration, and the PhysX minus Newton reward difference is the IQM of
+  the per-seed differences; all with 95% bootstrap intervals;
+- a cross-engine trajectory gap counts as excess only above 10 times the largest
+  same-engine gap at that step, and above 1e-4 (growth rates are reported alongside);
+- each rollout's dumped config must pass the rollout form of the gate;
+- nothing is summarized if another process is on the GPU at start, any pair fails the
+  gate, a run fails, times out (1800 s) or logs fewer than 300 iterations.
+
+A reward difference from this rerun compares two matched configurations, not the two
+solvers: solver settings and the `unverifiable` items still differ.
+
+## Reproducing the July stock run
 
 ```bash
 # prerequisites: Isaac Lab 3.0 checkout + its venv; set these two paths
@@ -66,18 +133,22 @@ python3 scripts/analyze_strengthen.py   # tables + figures from raw artifacts
 
 Every number traces to an on-disk artifact under `results/` (tensorboard event
 extracts, JSON, CSV): never stdout, which Kit captures. Version capture
-(`pip freeze`, Isaac Lab SHA, driver/CUDA) is in `results/strengthen/env_capture.txt`.
+is in the environment table of [report.md](report.md). The committed
+`results/strengthen/env_capture.txt` records a different, later environment and does not
+describe these runs.
 
 ## Repo layout
 
 - [`report.md`](report.md): full writeup: methodology, tables, figures, the
   dynamics-equivalence probe, and the gain-representation trace
-- `scripts/`: probes, training orchestration, dynamics recorder/comparator, analysis
+- `scripts/`: probes, training orchestration, dynamics recorder/comparator, analysis,
+  parity gate, matched harness, divergence baseline analysis
+- `configs/`: matched preset and the configs Isaac Lab resolved from it
 - `results/`: raw artifacts (probe JSONs, manifests, per-iteration CSVs, pillar-1 npz)
 
 ## Roadmap
 
-- Rerun the 10-seed learning comparison with matched event configuration once `compare_semantic_configs.py --fail-on-unsafe` passes.
+- Run the matched rerun described above.
 - Compare tuned-buffer memory footprints for both backends.
 - Add per-backend tuning and a transfer evaluation to the reward comparison.
 

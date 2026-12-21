@@ -1,0 +1,171 @@
+{
+  "config_sha256": {
+    "agent_newton": "7a55c9dec11252ddbdd2a8498096f5293fa48116e3220a834e6d96b5d4cae3ba",
+    "agent_physx": "9fcaf396a3cf8c3d792b98aa36eb054aec756922779a5fc67eac35341aa8288c",
+    "env_newton": "81c98b1b7a94ff0296a661bf732b1fcb2719458e00fc23557a5caa5fa10e198d",
+    "env_physx": "e76b4c3a1b90e2947f2f675d5f573529e1c4f057237249f70e6a834bf0870571"
+  },
+  "ivf_checks": [
+    {
+      "id": "V-UNVERIFIABLE",
+      "name": "asset binary identity is explicitly partitioned",
+      "status": "unverifiable"
+    },
+    {
+      "id": "V-UNVERIFIABLE",
+      "name": "backend internal state is explicitly partitioned",
+      "status": "unverifiable"
+    },
+    {
+      "id": "V-UNVERIFIABLE",
+      "name": "initial state realization is explicitly partitioned",
+      "status": "unverifiable"
+    },
+    {
+      "id": "V-01",
+      "name": "asset identity matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-03",
+      "name": "initial-state distribution matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-05",
+      "name": "control frequency matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-06",
+      "name": "seed matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-09",
+      "name": "task variant matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-07",
+      "name": "environment count matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-10",
+      "name": "solver settings differ (declared allowed)",
+      "status": "not_applicable"
+    },
+    {
+      "id": "V-11",
+      "name": "baseline run is complete",
+      "status": "not_applicable"
+    },
+    {
+      "id": "V-11",
+      "name": "candidate run is complete",
+      "status": "not_applicable"
+    },
+    {
+      "id": "V-12",
+      "name": "warm-up is declared",
+      "status": "not_applicable"
+    },
+    {
+      "id": "V-13",
+      "name": "physics timestep matches",
+      "status": "pass"
+    },
+    {
+      "id": "V-19",
+      "name": "subjects are distinct content",
+      "status": "not_applicable"
+    }
+  ],
+  "ivf_reason_codes": [],
+  "ivf_version": "0.1.0rc2",
+  "matched": true,
+  "preset": "matched_without_dr",
+  "problems": [],
+  "read_by_physx_only": {
+    "scene.robot.spawn.articulation_props.solver_position_iteration_count": 4,
+    "scene.robot.spawn.articulation_props.solver_velocity_iteration_count": 0
+  },
+  "seed": 0,
+  "seed_normalized_sha256": {
+    "newton": "12ace814e7632ac02cf0526783b05824e689b122f7323363054d4df85ea652b8",
+    "physx": "058231127be7085af12664c5844abb84050e031cd5e5f548b6345b7286e0bf55"
+  },
+  "unmatched_by_engine_design": {
+    "newton": {
+      "scene.contact_forces.class_type": "isaaclab_newton.sensors.contact_sensor.contact_sensor:ContactSensor",
+      "scene.contact_forces.filter_shape_prim_expr": [],
+      "scene.contact_forces.sensor_shape_prim_expr": [],
+      "sim.physics": {
+        "class_type": "isaaclab_newton.physics.newton_manager:NewtonManager",
+        "debug_mode": false,
+        "num_substeps": 1,
+        "solver_cfg": {
+          "actuator_gears": null,
+          "ccd_iterations": 35,
+          "cone": "pyramidal",
+          "default_actuator_gear": null,
+          "disable_contacts": false,
+          "impratio": 1,
+          "integrator": "implicitfast",
+          "iterations": 100,
+          "ls_iterations": 50,
+          "ls_parallel": false,
+          "nconmax": 35,
+          "njmax": 65,
+          "save_to_mjcf": null,
+          "solver": "newton",
+          "solver_type": "mujoco_warp",
+          "update_data_interval": 1,
+          "use_mujoco_contacts": true,
+          "use_mujoco_cpu": false
+        },
+        "use_cuda_graph": true
+      }
+    },
+    "physx": {
+      "scene.contact_forces.class_type": "isaaclab_physx.sensors.contact_sensor.contact_sensor:ContactSensor",
+      "scene.contact_forces.filter_shape_prim_expr": "<absent>",
+      "scene.contact_forces.sensor_shape_prim_expr": "<absent>",
+      "sim.physics": {
+        "bounce_threshold_velocity": 0.5,
+        "class_type": "isaaclab_physx.physics.physx_manager:PhysxManager",
+        "enable_ccd": false,
+        "enable_enhanced_determinism": false,
+        "enable_external_forces_every_iteration": false,
+        "enable_scene_query_support": false,
+        "enable_stabilization": false,
+        "friction_correlation_distance": 0.025,
+        "friction_offset_threshold": 0.04,
+        "gpu_collision_stack_size": 67108864,
+        "gpu_found_lost_aggregate_pairs_capacity": 33554432,
+        "gpu_found_lost_pairs_capacity": 2097152,
+        "gpu_heap_capacity": 67108864,
+        "gpu_max_num_partitions": 8,
+        "gpu_max_particle_contacts": 1048576,
+        "gpu_max_rigid_contact_count": 8388608,
+        "gpu_max_rigid_patch_count": 327680,
+        "gpu_max_soft_body_contacts": 1048576,
+        "gpu_temp_buffer_capacity": 16777216,
+        "gpu_total_aggregate_pairs_capacity": 2097152,
+        "max_position_iteration_count": 255,
+        "max_velocity_iteration_count": 255,
+        "min_position_iteration_count": 1,
+        "min_velocity_iteration_count": 0,
+        "solve_articulation_contact_last": false,
+        "solver_type": 1
+      }
+    }
+  },
+  "unverifiable": [
+    "joint armature and joint friction taken from the USD asset at load time (null or unset in the config)",
+    "collision geometry, contact offsets and friction combination as each engine imports and applies them",
+    "solver convergence: PhysX position and velocity iteration counts have no Newton equivalent, and the articulation iteration counts in the config are read by PhysX only",
+    "joint drive representation inside each engine (see report.md, footgun 2)"
+  ]
+}

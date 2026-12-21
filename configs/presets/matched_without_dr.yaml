@@ -1,0 +1,108 @@
+# Matched PhysX vs Newton preset: startup mass, material and CoM randomization off in both arms.
+task: Isaac-Velocity-Flat-Unitree-Go2-v0
+name: matched_without_dr
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+num_envs: 2048
+max_iterations: 300
+
+overrides:
+  physx:
+    - presets=physx
+    - env.events.physics_material=null
+    - env.events.add_base_mass=null
+    - env.events.base_com=null
+  newton:
+    - presets=newton
+
+# Every value of each arm must equal these resolved configs, apart from seed, env count,
+# iteration count and output labels. This pins settings only one engine reads.
+reference_dir: configs/resolved
+
+# Identical in both configs but consumed by PhysX alone, so they match on paper only.
+# Enforced here as well as by the reference, so a wrong reference cannot bless them.
+# Not a complete list; the reference comparison above covers the rest.
+read_by_physx_only:
+  scene.robot.spawn.articulation_props.solver_position_iteration_count: 4
+  scene.robot.spawn.articulation_props.solver_velocity_iteration_count: 0
+
+# Both arms must have exactly these values.
+expected_env:
+  sim.dt: 0.005
+  decimation: 4
+  episode_length_s: 20.0
+  actions.joint_pos.scale: 0.25
+expected_agent:
+  num_steps_per_env: 24
+
+# Event terms that must be off in both arms.
+disabled_events: [physics_material, add_base_mass, base_com]
+
+# What the config cannot show, so this gate cannot match it. Read every result with these open.
+unverifiable:
+  - "joint armature and joint friction taken from the USD asset at load time (null or unset in the config)"
+  - "collision geometry, contact offsets and friction combination as each engine imports and applies them"
+  - "solver convergence: PhysX position and velocity iteration counts have no Newton equivalent, and the articulation iteration counts in the config are read by PhysX only"
+  - "joint drive representation inside each engine (see report.md, footgun 2)"
+
+# Differences that cannot be matched because the engines differ. They are pinned here
+# value by value: any change, or a new key, fails the gate.
+backend_specific:
+  newton:
+    scene.contact_forces.class_type: isaaclab_newton.sensors.contact_sensor.contact_sensor:ContactSensor
+    scene.contact_forces.filter_shape_prim_expr: []
+    scene.contact_forces.sensor_shape_prim_expr: []
+    sim.physics:
+      class_type: isaaclab_newton.physics.newton_manager:NewtonManager
+      debug_mode: false
+      num_substeps: 1
+      solver_cfg:
+        actuator_gears: null
+        ccd_iterations: 35
+        cone: pyramidal
+        default_actuator_gear: null
+        disable_contacts: false
+        impratio: 1
+        integrator: implicitfast
+        iterations: 100
+        ls_iterations: 50
+        ls_parallel: false
+        nconmax: 35
+        njmax: 65
+        save_to_mjcf: null
+        solver: newton
+        solver_type: mujoco_warp
+        update_data_interval: 1
+        use_mujoco_contacts: true
+        use_mujoco_cpu: false
+      use_cuda_graph: true
+  physx:
+    scene.contact_forces.class_type: isaaclab_physx.sensors.contact_sensor.contact_sensor:ContactSensor
+    scene.contact_forces.filter_shape_prim_expr: <absent>
+    scene.contact_forces.sensor_shape_prim_expr: <absent>
+    sim.physics:
+      bounce_threshold_velocity: 0.5
+      class_type: isaaclab_physx.physics.physx_manager:PhysxManager
+      enable_ccd: false
+      enable_enhanced_determinism: false
+      enable_external_forces_every_iteration: false
+      enable_scene_query_support: false
+      enable_stabilization: false
+      friction_correlation_distance: 0.025
+      friction_offset_threshold: 0.04
+      gpu_collision_stack_size: 67108864
+      gpu_found_lost_aggregate_pairs_capacity: 33554432
+      gpu_found_lost_pairs_capacity: 2097152
+      gpu_heap_capacity: 67108864
+      gpu_max_num_partitions: 8
+      gpu_max_particle_contacts: 1048576
+      gpu_max_rigid_contact_count: 8388608
+      gpu_max_rigid_patch_count: 327680
+      gpu_max_soft_body_contacts: 1048576
+      gpu_temp_buffer_capacity: 16777216
+      gpu_total_aggregate_pairs_capacity: 2097152
+      max_position_iteration_count: 255
+      max_velocity_iteration_count: 255
+      min_position_iteration_count: 1
+      min_velocity_iteration_count: 0
+      solve_articulation_contact_last: false
+      solver_type: 1

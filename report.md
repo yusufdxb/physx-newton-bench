@@ -27,7 +27,7 @@ seeds per backend.
 | rsl-rl-lib / torch | 5.0.1 / 2.10.0+cu128 |
 | GPU | one consumer Blackwell-architecture NVIDIA GPU |
 | Driver / CUDA | 570.211.01 / 12.8 |
-| Full capture | [`results/strengthen/env_capture.txt`](results/strengthen/env_capture.txt) (pip freeze, SHAs) |
+| `env_capture.txt` | records a **different, later** environment (Isaac Lab `7eb8572d`, other Newton, Warp and rsl-rl versions). It does not describe the runs below. |
 
 **Backend selection.** Isaac Lab 3.0 selects the physics backend with the Hydra
 `presets=` override (`presets=physx` / `presets=newton`). The task ships both arms
@@ -151,14 +151,22 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
 
 - **Both backends replayed deterministically across our repeats** (two
   recordings per backend): same-backend divergence is exactly 0.0 m / 0.0 rad,
-  so within this experiment all cross-backend divergence is attributable to the
-  backend, not RNG or the harness.
+  so the cross-backend gap is not RNG or harness noise. A bit-identical repeat
+  does **not** show how far a tiny state difference grows through contact, so the
+  late-time magnitudes below cannot be separated from ordinary sensitive
+  dependence. `scripts/divergence.py` reports `no_sensitivity_baseline` for these
+  recordings; `scripts/run_matched.sh` records the perturbed rollouts it needs.
 - **Cross-backend divergence is large and partly systematic:** base position
   diverges to 0.41 m and orientation to 25° over 6 s (5 cm crossed at 1.72 s);
-  mean joint RMSE 0.176 rad. During the initial 1 s zero-action hold, joints
-  already disagree by 0.118 rad: a systematic PD-hold difference before any
-  contact-driven amplification. Foot-contact force correlation is weak (r≈0.39
-  overall).
+  mean joint RMSE 0.176 rad. During the initial 1 s zero-action hold the largest
+  joint gap is zero through step 5, 0.029 rad at step 10 and 0.118 rad at step 49.
+  Newton reports all four feet loaded from step 7, so the hold gap develops under
+  contact and is not a contact-free PD difference.
+- **The recorded foot forces are not usable for PhysX.** The recorder indexed the
+  contact sensor with the articulation's body order, which differs for PhysX: three
+  feet read zero through the hold. The foot-force correlation in
+  `results/pillar1/dynamics_summary.json` is withdrawn, and `compare_dynamics.py` now
+  reports none for such a recording. The recorder is fixed but has not been rerun.
 - **Footgun 1: joint and body ordering differ.** PhysX enumerates
   joint-type-major (`FL_hip, FR_hip, RL_hip, …`), Newton leg-major
   (`FL_hip, FL_thigh, FL_calf, …`) on the same asset. Feeding one backend's
@@ -178,13 +186,21 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
   whose USD authors nonzero drive gains) is tracked upstream in
   isaac-sim/IsaacLab#5806; our trace and live measurement are posted there.
 
-Consequence for RL: the reward gap in section 3 is consistent with policies
-trained under one backend experiencing materially different contact dynamics
-than under the other. Cross-backend and sim-to-real transfer require re-validation.
+Consequence for RL: the two arms in section 3 also differ in startup material and
+base-mass randomization (PhysX only), so the reward gap there cannot be attributed
+to contact dynamics or to the solver. This probe shows that the backends can produce
+different trajectories with randomization off; it does not explain the reward gap.
+Cross-backend and sim-to-real transfer require re-validation.
+
+## Matched-config gate (added after the runs above)
+
+`scripts/run_benchmark.py` refuses to train an unmatched PhysX/Newton pair; see the
+README. It has been exercised on configs resolved on CPU only. No matched training or
+timing run exists yet, and nothing in sections 1 to 4 was produced with it.
 
 ## Roadmap
 
-- Rerun all 20 training runs with matched event configuration after the semantic-config preflight passes.
+- Run the matched rerun and perturbed rollouts (`scripts/run_matched.sh`, protocol in the README).
 - Add per-backend tuning, including tuned memory buffers, to the comparison.
 - Evaluate transfer of trained policies across backends.
 
@@ -201,7 +217,6 @@ than under the other. Cross-backend and sim-to-real transfer require re-validati
   narrow the gap.
 - Solver settings are stock on both sides, with no per-backend tuning. The
   throughput probe uses zero actions, and policy-driven stepping can differ.
-- Dynamics probe: one action tape, one dt/decimation. Late-time divergence mixes
-  the systematic difference with deterministic sensitive-dependence amplification
-  through contact. The clean systematic signal is the 0.118 rad settle-phase
-  number.
+- Dynamics probe: one action tape, one dt/decimation, no perturbation baseline. Neither
+  the late-time gap nor the size of the hold-phase gap can be separated from sensitive
+  dependence through contact.

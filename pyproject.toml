@@ -1,0 +1,46 @@
+[project]
+name = "physx-newton-bench"
+version = "0.2.0"
+description = "Matched configuration, IVF contract verification, and divergence analysis for PhysX vs Newton (MuJoCo-Warp) in Isaac Lab 3.0."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = [
+    "ivf @ git+https://github.com/yusufdxb/ivf.git@9eeb0542484d95bb831706c01cc7331d63528e42",
+    "matplotlib>=3.8",
+    "numpy>=1.24",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=7.4",
+    "ruff>=0.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "analyze_cross_eval",
+    "analyze_divergence",
+    "compare_runtime_contracts",
+    "compare_semantic_configs",
+    "config_validator",
+    "generate_report",
+    "run_benchmark",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+"scripts/generate_report.py" = ["E501"]

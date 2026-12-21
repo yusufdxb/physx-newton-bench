@@ -1,6 +1,10 @@
 # raw run logs: bulky, contain local paths/timestamps; every published number
 # traces to the artifacts under results/ instead
 logs/
+.venv/
+.pytest_cache/
+.ruff_cache/
+ivf-results/
 
 __pycache__/
 *.pyc

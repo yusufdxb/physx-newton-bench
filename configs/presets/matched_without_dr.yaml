@@ -1,0 +1,54 @@
+schema_version: physx_newton_bench.preset/v1
+name: matched_without_dr
+description: >
+  Matched PhysX vs Newton benchmark preset with startup domain randomization
+  (base mass and rigid-body material randomization) disabled on both arms.
+  Eliminates the startup-DR confound present in stock Isaac Lab 3.0 Go2 presets
+  where PhysX inherits StartupEventsCfg and Newton omits it.
+task: Isaac-Velocity-Flat-Unitree-Go2-v0
+dr_profile: matched_without_dr
+reference_params_dir: configs/presets/matched_without_dr_params
+
+shared_invariants:
+  sim_dt: 0.005
+  substeps: 1
+  decimation: 4
+  control_hz: 50.0
+  episode_length_s: 20.0
+  action_scale: 0.25
+  num_envs: 2048
+  max_iterations: 300
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  startup_mass_randomization: false
+  startup_material_randomization: false
+
+arms:
+  physx:
+    preset_arg: presets=physx
+    hydra_overrides:
+      - presets=physx
+      - env.events.physics_material=null
+      - env.events.add_base_mass=null
+      - env.events.base_com=null
+  newton:
+    preset_arg: presets=newton
+    hydra_overrides:
+      - presets=newton
+
+ivf_verification:
+  require_parity_pass: true
+  allow_different:
+    - sim.physics.*
+    - scene.contact_forces.class_type
+  require_same:
+    - physics_dt
+    - substeps_and_control_rate
+    - solver_iterations
+    - friction_and_material_randomization
+    - mass_randomization
+    - action_space_and_scale
+    - observation_space
+    - actuators
+    - rewards_and_terminations
+    - episode_length_and_num_envs
+    - seeds_and_ppo_hyperparams

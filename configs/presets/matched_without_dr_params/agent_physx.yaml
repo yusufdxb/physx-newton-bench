@@ -1,0 +1,59 @@
+actor:
+  activation: elu
+  class_name: MLPModel
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 1.0
+    std_type: scalar
+  hidden_dims:
+  - 128
+  - 128
+  - 128
+  obs_normalization: false
+algorithm:
+  class_name: PPO
+  clip_param: 0.2
+  desired_kl: 0.01
+  entropy_coef: 0.01
+  gamma: 0.99
+  lam: 0.95
+  learning_rate: 0.001
+  max_grad_norm: 1.0
+  normalize_advantage_per_mini_batch: false
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  optimizer: adam
+  rnd_cfg: null
+  schedule: adaptive
+  share_cnn_encoders: false
+  symmetry_cfg: null
+  use_clipped_value_loss: true
+  value_loss_coef: 1.0
+check_for_nan: true
+class_name: OnPolicyRunner
+clip_actions: null
+critic:
+  activation: elu
+  class_name: MLPModel
+  distribution_cfg: null
+  hidden_dims:
+  - 128
+  - 128
+  - 128
+  obs_normalization: false
+device: cuda:0
+empirical_normalization: {}
+experiment_name: go2flat_matched_without_dr
+load_checkpoint: model_.*.pt
+load_run: .*
+logger: tensorboard
+max_iterations: 300
+neptune_project: isaaclab
+num_steps_per_env: 24
+obs_groups: {}
+policy: {}
+resume: false
+run_name: physx_s0
+save_interval: 50
+seed: 0
+wandb_project: isaaclab

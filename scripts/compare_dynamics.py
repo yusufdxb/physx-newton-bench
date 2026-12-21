@@ -32,9 +32,13 @@ jp_rmse = np.sqrt((jp_err ** 2).mean(axis=0))                             # (12,
 jv_err = np.abs(P["joint_vel"] - N["joint_vel"])
 # --- contact force ---
 ff_p, ff_n = P["foot_force"], N["foot_force"]                             # (H,4)
-foot_corr = [np.corrcoef(ff_p[:, i], ff_n[:, i])[0, 1] for i in range(4)]
-tot_p, tot_n = ff_p.sum(1), ff_n.sum(1)
-tot_corr = np.corrcoef(tot_p, tot_n)[0, 1]
+# The July PhysX recording read the wrong contact bodies: three feet are exactly zero while
+# the robot stands. Report no correlation from a recording with an unloaded foot in the hold.
+foot_valid = bool((ff_p[:SETTLE].max(0) > 0).all() and (ff_n[:SETTLE].max(0) > 0).all())
+foot_corr = tot_corr = None
+if foot_valid:
+    foot_corr = {f: float(np.corrcoef(ff_p[:, i], ff_n[:, i])[0, 1]) for i, f in enumerate(feet)}
+    tot_corr = float(np.corrcoef(ff_p.sum(1), ff_n.sum(1))[0, 1])
 
 # --- divergence time ---
 def first_cross(arr, thr):
@@ -60,7 +64,7 @@ print(f"base ori err: settle-end={base_ori_err[SETTLE]:.2f}deg final={base_ori_e
 print(f"divergence time: >5cm at {div_pos_5cm}s, >5deg at {div_ori_5deg}s")
 print(f"joint pos RMSE (rad) mean={jp_rmse.mean():.4f} max={jp_rmse.max():.4f} ({joints[jp_rmse.argmax()]})")
 print(f"settle-phase joint pos max-abs-err (rad)={jp_err[:SETTLE].max():.4f}  (PD-hold agreement)")
-print(f"foot force corr per foot {dict(zip(feet,[round(c,3) for c in foot_corr]))}  total={tot_corr:.3f}")
+print(f"foot force corr: per foot={foot_corr} total={tot_corr} (None: recording unusable)")
 print(f"mass canonical match={mass_match} maxdiff={mass_maxdiff} kg ; total mass P={mass_p.sum():.3f} N={mass_n.sum():.3f}")
 print(f"joint_stiffness physx={mp['joint_stiffness'][0][0]} newton={mn['joint_stiffness'][0][0]} ; "
       f"damping physx={mp['joint_damping'][0][0]} newton={mn['joint_damping'][0][0]}")
@@ -74,8 +78,9 @@ summary = {
     "joint_pos_rmse_mean_rad": float(jp_rmse.mean()), "joint_pos_rmse_max_rad": float(jp_rmse.max()),
     "joint_pos_rmse_max_joint": joints[int(jp_rmse.argmax())],
     "settle_joint_maxabs_rad": float(jp_err[:SETTLE].max()),
-    "foot_force_corr": dict(zip(feet, [float(c) for c in foot_corr])),
-    "foot_force_corr_total": float(tot_corr),
+    "foot_force_recording_valid": foot_valid,
+    "foot_force_corr": foot_corr,
+    "foot_force_corr_total": tot_corr,
     "mass_canonical_match": bool(mass_match), "mass_maxdiff_kg": mass_maxdiff,
     "total_mass_physx": float(mass_p.sum()), "total_mass_newton": float(mass_n.sum()),
     "joint_stiffness_physx": mp["joint_stiffness"][0][0], "joint_stiffness_newton": mn["joint_stiffness"][0][0],

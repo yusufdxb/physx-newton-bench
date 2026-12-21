@@ -19,6 +19,7 @@ overrides:
 reference_dir: configs/resolved
 
 # Identical in both configs but consumed by PhysX alone, so they match on paper only.
+# Enforced here as well as by the reference, so a wrong reference cannot bless them.
 # Not a complete list; the reference comparison above covers the rest.
 read_by_physx_only:
   scene.robot.spawn.articulation_props.solver_position_iteration_count: 4

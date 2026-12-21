@@ -165,8 +165,8 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
 - **The recorded foot forces are not usable for PhysX.** The recorder indexed the
   contact sensor with the articulation's body order, which differs for PhysX: three
   feet read zero through the hold. The foot-force correlation in
-  `results/pillar1/dynamics_summary.json` is withdrawn. The recorder is fixed but has
-  not been rerun.
+  `results/pillar1/dynamics_summary.json` is withdrawn, and `compare_dynamics.py` now
+  reports none for such a recording. The recorder is fixed but has not been rerun.
 - **Footgun 1: joint and body ordering differ.** PhysX enumerates
   joint-type-major (`FL_hip, FR_hip, RL_hip, …`), Newton leg-major
   (`FL_hip, FL_thigh, FL_calf, …`) on the same asset. Feeding one backend's

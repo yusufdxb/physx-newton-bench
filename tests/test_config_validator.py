@@ -171,6 +171,18 @@ def test_physx_only_articulation_iterations_are_pinned(preset, arms, name):
     assert any(name in p for p in result["problems"])
 
 
+def test_wrong_reference_cannot_bless_physx_only_iterations(preset, arms, resolved_copy):
+    import yaml
+
+    path = "scene.robot.spawn.articulation_props.solver_position_iteration_count"
+    for backend, arm in zip(("physx", "newton"), arms, strict=True):
+        set_path(arm["env"], path, 1)
+        (resolved_copy / f"env_{backend}.yaml").write_text(yaml.safe_dump(arm["env"]))
+    preset["reference_dir"] = str(resolved_copy)
+    problems = validate(*arms, preset, seed=0)["problems"]
+    assert problems and all(path in p and "expected 4, got 1" in p for p in problems)
+
+
 def test_run_checks_are_not_reported_as_passed_before_a_run(preset, arms):
     statuses = {(c["id"], c["status"]) for c in validate(*arms, preset, seed=0)["ivf_checks"]}
     assert {s for i, s in statuses if i in ("V-11", "V-12", "V-19")} == {"not_applicable"}

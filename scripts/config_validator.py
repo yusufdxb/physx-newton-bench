@@ -266,6 +266,7 @@ def validate(
             (agent, "agent", "max_iterations", max_iterations or preset["max_iterations"]),
         ]
         expected += [(env, "env", k, v) for k, v in preset["backend_specific"][backend].items()]
+        expected += [(env, "env", k, v) for k, v in preset["read_by_physx_only"].items()]
         for cfg, kind, path, want in expected:
             got = get_path(cfg, path)
             if recursive_diff(got, normalize(want)):

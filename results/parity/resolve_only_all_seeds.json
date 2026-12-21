@@ -1,0 +1,107 @@
+{
+  "command": "python scripts/run_benchmark.py --resolve-only --out-dir <dir>",
+  "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+  "kind": "configs resolved by Isaac Lab on CPU; no simulator, no GPU",
+  "seeds": [
+    {
+      "config_sha256": {
+        "agent_newton": "65ccf58c082991e0e8515e2dc38d84ebe0f529d47daf1665b4e7e63c71c1e4c2",
+        "agent_physx": "c0b6ce1099b765941830617dc96f40042597cffd81b464a00b3e3f430735e1c8",
+        "env_newton": "81c98b1b7a94ff0296a661bf732b1fcb2719458e00fc23557a5caa5fa10e198d",
+        "env_physx": "e76b4c3a1b90e2947f2f675d5f573529e1c4f057237249f70e6a834bf0870571"
+      },
+      "matched": true,
+      "seed": 0
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "781c4dd6b41b935525af6604856ac6a2da7a37b24b9d697709dbdd0242b2c052",
+        "agent_physx": "f990c4d37bfa882affad7440f20c06e8842abddeb2b18fe7a54927ac15158b8b",
+        "env_newton": "ae063d1fb1d15e89ab903f42949c9546aedbe44d74c0dbccdb80d88d1e881180",
+        "env_physx": "977a8df58d246fa30da92736e1507037379a3902edeb4c7bd86c20d5cf1e7055"
+      },
+      "matched": true,
+      "seed": 1
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "97e79f0535c250c35223985c1237ebd9d6d8b3d1f0bd8575fbad26c65940f6ef",
+        "agent_physx": "6c1ebec3191a22f270644c93386dcb49c8579bd2a1c5ae00b3d5fb4404233149",
+        "env_newton": "a089e2fb55caea1186fb992b3eb66d983ab0461bb959abb9c01a5c1381713a04",
+        "env_physx": "d4b73695fdd08b62cad7c57c367525e3aefb3614386282570ce4db7fcefd6a1e"
+      },
+      "matched": true,
+      "seed": 2
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "e37130221b3e652b950773780163d239df5aeafba1025842940732f738956732",
+        "agent_physx": "0a071af7fbef355bbdd862e36e5aa0ec31ba67fc9776b5c884efefb4e485e46f",
+        "env_newton": "db4e8fbf38cda264fff1056a8ed74c7c02608b2c1d8d236af1ee81ae98f7f9fa",
+        "env_physx": "a370916f067d0e272f71aecc6513eb42d97861ec69a17962354212d9a18eded2"
+      },
+      "matched": true,
+      "seed": 3
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "725cf7997a691b6b9cff864d1fd0da65e90fdf97ca4d3fa17d5a3261b68f7fd7",
+        "agent_physx": "92a717ab13a58cc85d17c254c6a5f0463ebd9b9bd455f98eecd52e7e306e465e",
+        "env_newton": "50b09f9548458d06cd0236da9c51719526f701d1fd400ad45eac0eb045c4d1fb",
+        "env_physx": "f1d4125d2c6492eadf412f57c02640f81fc521fc96b9ad229ffabf3da6c31e1e"
+      },
+      "matched": true,
+      "seed": 4
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "89352c7554fd5f40327755df14065a4dd7f3f6bbb87e04a61471f5768728e0f7",
+        "agent_physx": "79aa55173a004c4baa5de6327c4ab9e132e74bd566132d3f600416888988b94c",
+        "env_newton": "9ec0f2b405600efb4e87567c0723f940b9d3a82c8dc4b74d55aa080b4c3f374a",
+        "env_physx": "f0cea68abc1385efc71f2396bb6c3abdb5e81d8a35176cfb52ea8708596041bb"
+      },
+      "matched": true,
+      "seed": 5
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "60918facb634756c2dae098ae68e1ede210f5809eb5a99006f835782c3e67f45",
+        "agent_physx": "b5beaaa1929721b77ab7410210a629b70e4441a40a992862d05c3ca0a28e7b9e",
+        "env_newton": "0898be7ec646b804738426a25350135afb47ce423a56fc6091be6c0c976f4e86",
+        "env_physx": "9a1b8a88d8166ed82341db0ebe435e7556ae5c8ed25c85230b12be53cff7a67a"
+      },
+      "matched": true,
+      "seed": 6
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "423a9f0f58c76bd16f2d377de8f2c2682ab2b1fc5b643048500c72a9b5e0aa23",
+        "agent_physx": "42d89e684ecaffb3367f1f03d9b872a49b1935816ce9ad611f646e9e088e3951",
+        "env_newton": "b624847040f77b8c2347fef428318e9f2ffbdee3dba1f5ed077aa90d4e7b4c56",
+        "env_physx": "c79241a0e09c9607764c73965f1315e1f84e90ee0efc817a6e71958294a6245b"
+      },
+      "matched": true,
+      "seed": 7
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "1668115a2c914bbba871a2f9e5940b80da763ad78aca16820eab69259760498f",
+        "agent_physx": "aad16f736a91f90969332279798ef02005e4dd9cfcb55873b7d2497c202defef",
+        "env_newton": "532c72a26494bc9354c21d7ce3a22baf5057b2bf75b33739b0e977c79f0a6f80",
+        "env_physx": "8400fc4e66f1ed1cf57ae64af643b56d7a07e867b666b124e8705deb77ccb46c"
+      },
+      "matched": true,
+      "seed": 8
+    },
+    {
+      "config_sha256": {
+        "agent_newton": "2534aac7118646ec95a6ba31c32169bd61fa6c324bd70055b76c1d09887f053b",
+        "agent_physx": "c343bda1f8638d1f20cb3d36fba547cb19fe7bfaca6c38c47aa0e4c749f37d15",
+        "env_newton": "d2c1425a67ab600353f85ea4258d8a7c213891b43668f4e004b66be1d2b87bc9",
+        "env_physx": "ea047481c0dc1dfce79502da6f865f19ea42c7baa842102c8bd80719c4208294"
+      },
+      "matched": true,
+      "seed": 9
+    }
+  ]
+}

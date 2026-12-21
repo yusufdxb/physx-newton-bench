@@ -8,3 +8,4 @@ ivf-results/
 
 __pycache__/
 *.pyc
+results/matched_run/

@@ -27,7 +27,7 @@ seeds per backend.
 | rsl-rl-lib / torch | 5.0.1 / 2.10.0+cu128 |
 | GPU | one consumer Blackwell-architecture NVIDIA GPU |
 | Driver / CUDA | 570.211.01 / 12.8 |
-| Full capture | [`results/strengthen/env_capture.txt`](results/strengthen/env_capture.txt) (pip freeze, SHAs) |
+| `env_capture.txt` | records a **different, later** environment (Isaac Lab `7eb8572d`, other Newton, Warp and rsl-rl versions). It does not describe the runs below. |
 
 **Backend selection.** Isaac Lab 3.0 selects the physics backend with the Hydra
 `presets=` override (`presets=physx` / `presets=newton`). The task ships both arms
@@ -151,8 +151,11 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
 
 - **Both backends replayed deterministically across our repeats** (two
   recordings per backend): same-backend divergence is exactly 0.0 m / 0.0 rad,
-  so within this experiment all cross-backend divergence is attributable to the
-  backend, not RNG or the harness.
+  so the cross-backend gap is not RNG or harness noise. A bit-identical repeat
+  does **not** show how far a tiny state difference grows through contact, so the
+  late-time magnitudes below cannot be separated from ordinary sensitive
+  dependence. `scripts/divergence.py` reports `no_sensitivity_baseline` for these
+  recordings; `scripts/run_matched.sh` records the perturbed rollouts it needs.
 - **Cross-backend divergence is large and partly systematic:** base position
   diverges to 0.41 m and orientation to 25° over 6 s (5 cm crossed at 1.72 s);
   mean joint RMSE 0.176 rad. During the initial 1 s zero-action hold, joints
@@ -182,66 +185,17 @@ Consequence for RL: the reward gap in section 3 is consistent with policies
 trained under one backend experiencing materially different contact dynamics
 than under the other. Cross-backend and sim-to-real transfer require re-validation.
 
-## 5. Automated Configuration Parity, IVF Sealing & Numerical Divergence Audit
+## Matched-config gate (added after the runs above)
 
-To prevent confounded runs from reaching aggregate claims, the repository now
-integrates [`ivf`](https://github.com/yusufdxb/ivf) (`0.1.0rc2`, pinned as an
-external dependency in `pyproject.toml`) alongside fail-closed verification and
-divergence tooling:
+`scripts/run_benchmark.py` refuses to train an unmatched PhysX/Newton pair; see the
+README. It has been exercised on configs resolved on CPU only. No matched training or
+timing run exists yet, and nothing in sections 1 to 4 was produced with it.
 
-- **Fail-closed config parity (`scripts/config_validator.py`)**: compares
-  PhysX and Newton resolved `env_*.yaml` and `agent_*.yaml` field-by-field
-  across `sim.dt`, effective substeps, `decimation`/control frequency,
-  articulation solver iteration counts, friction/material randomization, mass
-  randomization, action scale/space, observation space, actuators, rewards,
-  terminations, `episode_length_s`, `num_envs`, seeds, and PPO hyperparameters.
-  On `results/strengthen/params/`, it fails closed (exit code `2`, IVF verdict
-  `INVALID_EXPERIMENT`), pinpointing `env.events.add_base_mass` and
-  `env.events.physics_material` as uncontrolled confounds.
-- **Matched presets (`configs/presets/`)**:
-  - `matched_without_dr.yaml`: disables startup `physics_material`,
-    `add_base_mass`, and `base_com` via Hydra overrides on PhysX
-    (`presets=physx env.events.physics_material=null env.events.add_base_mass=null env.events.base_com=null`)
-    to match Newton's `Go2NewtonEventsCfg`. Verified on live Isaac Lab 3.0
-    runtime config resolution and 5-iteration smoke execution for both backends:
-    post-run dumped YAMLs pass `config_validator.py` with exit `0`
-    (`publication_safe=True`, `dr_profile=matched_without_dr`, 0 blocking diffs).
-  - `matched_with_dr.yaml`: declares identical startup mass (`[-1.0, 3.0]` on
-    `base`) and rigid-body material randomization on both arms, with post-run
-    parity re-validation so any silent drop on Newton fails closed.
-- **Reproducible execution harness (`scripts/run_benchmark.py`)**: validates
-  config parity and IVF offline capability before launching any run, records
-  SHA-256 config digests and public-safe environment metadata, refuses
-  confounded configs unless explicitly tagged `--allow-confounded-historical`,
-  and re-validates post-run dumped YAMLs after execution.
-- **Numerical divergence & IVF trajectory sealing (`scripts/analyze_divergence.py`,
-  `scripts/generate_report.py`)**:
-  - Exports Pillar 1 trajectories (`results/pillar1/`) to strict IVF
-    `trajectory_bundle/v1` bundles (`CHECKSUMS.sha256` + `COMPLETE`), executes
-    `ivf.runner.validate()` with unit-checked oracles, and verifies the 13-file
-    `SEAL.json` integrity seal (`verdict=FAIL`, validity 31/34 pass, 0 fail,
-    2 explicitly unverifiable, `finite_state`/`unit_quaternion`/`action_replay`
-    pass, `root_pos_agreement`/`joint_pos_agreement`/`joint_vel_agreement` fail).
-  - Computes L2/L∞ state divergence, exact 1-Wasserstein distances, two-sample
-    KS statistics, IQM + stratified bootstrap 95% CIs, and paired seed-matched
-    effect sizes (historical confounded final reward PhysX − Newton:
-    mean paired Δ = `+10.15`, paired Cohen's `d_z = 2.01`, Cliff's δ = `+0.96`;
-    generated into [`results/strengthen/automated_report.md`](results/strengthen/automated_report.md)).
+## Roadmap
 
-## Roadmap & Compute Status
-
-- **Uncontended 10-seed matched rerun (`matched_without_dr`)**: the live Hydra
-  override resolution and 5-iteration smoke execution were verified on Isaac Lab
-  3.0 (`publication_safe=True`), but a full uncontended 10-seed × 300-iteration
-  benchmark rerun could not be completed during this audit because available lab
-  GPUs were occupied by active training workloads / shared multi-user CPU
-  contention. No synthetic or extrapolated numbers are substituted; run
-  `uv run python scripts/run_benchmark.py --preset matched_without_dr` on an
-  idle dedicated Isaac Lab 3.0 + Newton GPU workstation to generate the full
-  n=10 matched learning record.
+- Run the matched rerun and perturbed rollouts (`scripts/run_matched.sh`, protocol in the README).
 - Add per-backend tuning, including tuned memory buffers, to the comparison.
-- Evaluate transfer of trained policies across backends with canonical joint
-  remapping (`scripts/compare_runtime_contracts.py --fail-on-unsafe`).
+- Evaluate transfer of trained policies across backends.
 
 ## Limitations
 

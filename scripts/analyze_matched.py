@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Summarize a matched sweep written by run_benchmark.py.
+
+Refuses (exit 2) unless every seed's dumped configs pass the parity gate again, and
+(exit 1) unless every run exited 0 and logged all its iterations. The first
+WARMUP_ITERATIONS of each run are left out of throughput. Intervals are 95%
+percentile bootstrap over seeds; with fewer than 3 seeds none is reported.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from pathlib import Path
+
+import numpy as np
+
+from config_validator import BACKENDS, DEFAULT_PRESET, load_yaml, validate_dir
+
+WARMUP_ITERATIONS = 10
+N_BOOT = 10_000
+
+
+class UnmatchedError(Exception):
+    pass
+
+
+def iqm(values: np.ndarray) -> float:
+    ordered = np.sort(values)
+    n = len(ordered)
+    return float(ordered[int(np.floor(n * 0.25)) : int(np.ceil(n * 0.75))].mean())
+
+
+def bootstrap(n: int, statistic) -> list[float] | None:
+    """95% interval of statistic(seed_indices), resampling seeds."""
+    if n < 3:
+        return None
+    rng = np.random.default_rng(0)
+    reps = [statistic(rng.integers(0, n, n)) for _ in range(N_BOOT)]
+    return [float(np.percentile(reps, 2.5)), float(np.percentile(reps, 97.5))]
+
+
+def summarize(run_dir: Path, preset: dict) -> dict:
+    record = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8"))
+    seeds, iterations = record["seeds"], record["max_iterations"]
+    for seed in seeds:
+        result = validate_dir(
+            run_dir / "params" / f"s{seed}", preset, seed=seed,
+            num_envs=record["num_envs"], max_iterations=iterations,
+        )  # fmt: skip
+        if not result["matched"]:
+            raise UnmatchedError(f"seed {seed} is not matched: {result['problems']}")
+
+    with (run_dir / "manifest.csv").open(encoding="utf-8") as handle:
+        exits = {(r["backend"], int(r["seed"])): r["exit_code"] for r in csv.DictReader(handle)}
+    rows: dict[tuple[str, int], list[dict]] = {}
+    with (run_dir / "results.csv").open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            rows.setdefault((row["backend"], int(row["seed"])), []).append(row)
+
+    metrics: dict[str, dict[str, np.ndarray]] = {}
+    for backend in BACKENDS:
+        fps, reward = [], []
+        for seed in seeds:
+            run = sorted(rows.get((backend, seed), []), key=lambda r: int(r["iteration"]))
+            if exits.get((backend, seed)) != "0" or len(run) != iterations:
+                raise RuntimeError(f"{backend} seed {seed}: incomplete ({len(run)}/{iterations} iterations)")
+            if iterations <= WARMUP_ITERATIONS:
+                raise RuntimeError(f"needs more than {WARMUP_ITERATIONS} iterations")
+            fps.append(np.mean([float(r["total_fps"]) for r in run[WARMUP_ITERATIONS:]]))
+            reward.append(float(run[-1]["mean_reward"]))
+        metrics[backend] = {"training_fps": np.array(fps), "final_reward": np.array(reward)}
+
+    n = len(seeds)
+    p, q = metrics["physx"], metrics["newton"]
+    arms = {
+        b: {
+            name: {"iqm": iqm(v), "ci95": bootstrap(n, lambda i, v=v: iqm(v[i])), "per_seed": v.tolist()}
+            for name, v in m.items()
+        }
+        for b, m in metrics.items()
+    }
+    ratio = lambda i: iqm(q["training_fps"][i]) / iqm(p["training_fps"][i])  # noqa: E731
+    difference = p["final_reward"] - q["final_reward"]
+    return {
+        "record": record,
+        "warmup_iterations_excluded": WARMUP_ITERATIONS,
+        "n_seeds": n,
+        "arms": arms,
+        "newton_over_physx_training_fps": {"value": ratio(np.arange(n)), "ci95": bootstrap(n, ratio)},
+        "physx_minus_newton_final_reward": {
+            "mean": float(difference.mean()),
+            "ci95": bootstrap(n, lambda i: difference[i].mean()),
+        },
+        "unmatched_by_engine_design": preset["backend_specific"],
+        "unverifiable": preset["unverifiable"],
+    }
+
+
+def render(summary: dict) -> str:
+    def fmt(value, ci, digits):
+        return f"{value:,.{digits}f}" + (f" [{ci[0]:,.{digits}f}, {ci[1]:,.{digits}f}]" if ci else "")
+
+    record = summary["record"]
+    lines = [
+        f"# Matched sweep: {record['preset']}",
+        "",
+        f"Measured in simulation. {summary['n_seeds']} seeds per backend, {record['num_envs']} envs, "
+        f"{record['max_iterations']} iterations, {record['hardware']}. First "
+        f"{summary['warmup_iterations_excluded']} iterations excluded from throughput.",
+        "",
+        "| metric (IQM [95% CI over seeds]) | PhysX | Newton |",
+        "|---|---|---|",
+    ]
+    for name, digits in (("training_fps", 0), ("final_reward", 2)):
+        cells = [
+            fmt(summary["arms"][b][name]["iqm"], summary["arms"][b][name]["ci95"], digits) for b in BACKENDS
+        ]
+        lines.append(f"| {name} | {cells[0]} | {cells[1]} |")
+    ratio, diff = summary["newton_over_physx_training_fps"], summary["physx_minus_newton_final_reward"]
+    lines += [
+        "",
+        f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}",
+        f"PhysX - Newton final reward (mean over seeds): {fmt(diff['mean'], diff['ci95'], 2)}",
+        "",
+        "Matched configuration is not matched physics. Not covered by the parity gate:",
+        "",
+        *[f"- {item}" for item in summary["unverifiable"]],
+        "- each engine's own solver settings (listed in summary.json)",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--preset", type=Path, default=DEFAULT_PRESET)
+    args = parser.parse_args(argv)
+    try:
+        summary = summarize(args.run_dir, load_yaml(args.preset))
+    except (RuntimeError, FileNotFoundError) as error:
+        print(f"refused: {error}")
+        return 1
+    except UnmatchedError as error:
+        print(f"refused: {error}")
+        return 2
+    (args.run_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (args.run_dir / "summary.md").write_text(render(summary), encoding="utf-8")
+    print(f"wrote {args.run_dir / 'summary.md'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,405 +1,234 @@
 #!/usr/bin/env python3
-"""Reproducible benchmark execution harness with fail-closed IVF & config-parity gating.
+"""Run the matched PhysX vs Newton training benchmark, refusing unmatched configs.
 
-Validates PhysX vs Newton configuration parity via `config_validator.py` and checks
-IVF offline contract readiness BEFORE launching any simulator process. Refuses
-confounded comparisons with exit code 2 unless explicitly tagged
-`--allow-confounded-historical` (in which case provenance is permanently stamped
-`confounded-historical`).
+    ISAACLAB_PATH=... ISAACLAB_PYTHON=... python scripts/run_benchmark.py --out-dir results/matched_run
 
-Supports `--dry-run` / `--preflight-only` on CPU-only hosts and CI runners, plus live
-GPU execution when `ISAACLAB_PATH` and `ISAACLAB_PYTHON` are configured on a compatible
-Isaac Lab 3.0 + Newton workstation.
+1. Resolve the configs every run would use, from the installed Isaac Lab (CPU only).
+2. Gate each seed's PhysX/Newton pair. Any failure stops here: nothing is trained.
+3. Train the runs one at a time, alternating which backend goes first.
+4. Gate the configs each finished pair actually dumped. A failure stops the sweep.
+5. Parse the TensorBoard logs and write summary.json and summary.md (analyze_matched.py).
+
+--resolve-only stops after step 2 and needs no GPU. --plan prints the commands only.
+There is no option to run unmatched configs. Exit codes: 0 done, 1 a run failed or
+timed out, 2 configs not matched, 3 environment not usable.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
-import datetime as dt
 import json
 import os
-import platform
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
-import ivf
-import ivf.env
-import numpy as np
-import yaml
+import analyze_matched
+from config_validator import BACKENDS, BENCH_DIR, DEFAULT_PRESET, load_yaml, validate_dir
 
-from config_validator import (
-    BENCH_DIR,
-    DEFAULT_PARAMS_DIR,
-    EXIT_CONFOUNDED,
-    EXIT_PASS,
-    render_markdown,
-    validate_config_pair,
+EXIT_OK, EXIT_RUN_FAILED, EXIT_UNMATCHED, EXIT_ENVIRONMENT = 0, 1, 2, 3
+VERSION_PROBE = (
+    "import importlib.metadata as m, json; print(json.dumps({p: m.version(p) for p in "
+    "('isaaclab','isaaclab_physx','isaaclab_newton','newton','warp-lang','mujoco-warp','rsl-rl-lib','torch')}))"
 )
 
-PRESETS_DIR = BENCH_DIR / "configs" / "presets"
-EXIT_UNAVAILABLE = 3
 
-BUILTIN_PRESETS = {
-    "matched_without_dr": PRESETS_DIR / "matched_without_dr.yaml",
-    "matched_with_dr": PRESETS_DIR / "matched_with_dr.yaml",
-}
+def schedule(seeds: list[int]) -> list[tuple[str, int]]:
+    """(backend, seed) in run order. Alternating the leader spreads drift over both arms."""
+    return [(b, s) for i, s in enumerate(seeds) for b in (BACKENDS if i % 2 == 0 else BACKENDS[::-1])]
 
 
-def load_preset(preset: str, preset_file: Path | None = None) -> dict[str, Any]:
-    """Load a declarative preset YAML or synthesize the historical stock record."""
-    if preset_file is not None:
-        return yaml.safe_load(preset_file.read_text(encoding="utf-8"))
-    if preset in BUILTIN_PRESETS:
-        return yaml.safe_load(BUILTIN_PRESETS[preset].read_text(encoding="utf-8"))
-    if preset == "historical_stock":
-        return {
-            "schema_version": "physx_newton_bench.preset/v1",
-            "name": "historical_stock",
-            "description": "Historical stock Isaac Lab 3.0 Go2 presets (known startup DR confound).",
-            "task": "Isaac-Velocity-Flat-Unitree-Go2-v0",
-            "dr_profile": "asymmetric_dr_confound",
-            "reference_params_dir": "results/strengthen/params",
-            "shared_invariants": {
-                "sim_dt": 0.005,
-                "substeps": 1,
-                "decimation": 4,
-                "control_hz": 50.0,
-                "episode_length_s": 20.0,
-                "action_scale": 0.25,
-                "num_envs": 2048,
-                "max_iterations": 300,
-                "seeds": list(range(10)),
-            },
-            "arms": {
-                "physx": {"preset_arg": "presets=physx", "hydra_overrides": ["presets=physx"]},
-                "newton": {"preset_arg": "presets=newton", "hydra_overrides": ["presets=newton"]},
-            },
-        }
-    raise ValueError(f"Unknown preset: {preset!r}")
+def common_args(preset: dict, backend: str, seed: int, args: argparse.Namespace) -> list[str]:
+    return [
+        "--task", preset["task"],
+        "--num_envs", str(args.num_envs or preset["num_envs"]),
+        "--seed", str(seed),
+        "--max_iterations", str(args.max_iterations or preset["max_iterations"]),
+        "--experiment_name", args.experiment_name,
+        "--run_name", f"{backend}_s{seed}",
+    ]  # fmt: skip
 
 
-def build_arm_commands(
-    preset_cfg: dict[str, Any],
-    *,
-    seeds: list[int],
-    num_envs: int,
-    max_iterations: int,
-    experiment_name: str,
-    isaaclab_python: str = "$ISAACLAB_PYTHON",
-) -> list[dict[str, Any]]:
-    """Build deterministic training commands for every (backend, seed) pair."""
-    task = preset_cfg["task"]
-    commands: list[dict[str, Any]] = []
-    for backend in ("physx", "newton"):
-        overrides = list(preset_cfg["arms"][backend]["hydra_overrides"])
-        for seed in seeds:
-            run_name = f"{backend}_{preset_cfg['name']}_s{seed}"
-            cmd = [
-                isaaclab_python,
-                "scripts/reinforcement_learning/rsl_rl/train.py",
-                "--task",
-                task,
-                "--headless",
-                "--num_envs",
-                str(num_envs),
-                "--max_iterations",
-                str(max_iterations),
-                "--seed",
-                str(seed),
-                "--experiment_name",
-                experiment_name,
-                "--run_name",
-                run_name,
-                "--logger",
-                "tensorboard",
-                *overrides,
-            ]
-            commands.append(
-                {
-                    "backend": backend,
-                    "seed": seed,
-                    "run_name": run_name,
-                    "command": cmd,
-                }
-            )
-    return commands
+def train_command(python: str, preset: dict, backend: str, seed: int, args: argparse.Namespace) -> list[str]:
+    return [
+        python, "scripts/reinforcement_learning/rsl_rl/train.py",
+        *common_args(preset, backend, seed, args),
+        "--headless", "--logger", "tensorboard",
+        *preset["overrides"][backend],
+    ]  # fmt: skip
 
 
-def collect_public_safe_environment(hardware_label: str) -> dict[str, Any]:
-    """Capture reproducibility environment metadata without leaking paths or hostnames."""
-    ivf_env = ivf.env.run_doctor()
-    return {
-        "python": platform.python_version(),
-        "os": f"{platform.system()} {platform.machine()}",
-        "numpy": np.__version__,
-        "pyyaml": yaml.__version__,
-        "ivf": ivf.__version__,
-        "ivf_offline_capable": bool(ivf_env.capabilities.get("offline", False)),
-        "hardware_label": hardware_label,
-    }
-
-
-def _sanitize_yaml_paths(src_path: Path, dst_path: Path, isaaclab_path: Path) -> None:
-    text = src_path.read_text(encoding="utf-8")
-    sanitized = text.replace(str(isaaclab_path), "$ISAACLAB_PATH")
-    dst_path.write_text(sanitized, encoding="utf-8")
-
-
-def run_benchmark(
-    *,
-    preset: str,
-    preset_file: Path | None = None,
-    params_dir: Path | None = None,
-    out_dir: Path,
-    seeds: list[int] | None = None,
-    num_envs: int | None = None,
-    max_iterations: int | None = None,
-    dry_run: bool = False,
-    allow_confounded_historical: bool = False,
-    hardware_label: str = "unspecified-cpu-preflight",
-) -> tuple[int, dict[str, Any]]:
-    """Run preflight validation and (unless dry_run) execute matched GPU training."""
-    preset_cfg = load_preset(preset, preset_file)
-    resolved_params_dir = (
-        params_dir
-        if params_dir is not None
-        else (BENCH_DIR / preset_cfg.get("reference_params_dir", str(DEFAULT_PARAMS_DIR)))
+def gate(params_dir: Path, preset: dict, seed: int, args: argparse.Namespace) -> dict:
+    return validate_dir(
+        params_dir, preset, seed=seed, num_envs=args.num_envs, max_iterations=args.max_iterations
     )
-    invariants = preset_cfg.get("shared_invariants", {})
-    eff_seeds = list(seeds) if seeds is not None else list(invariants.get("seeds", [0, 1, 2]))
-    eff_num_envs = int(num_envs if num_envs is not None else invariants.get("num_envs", 2048))
-    eff_max_iters = int(
-        max_iterations if max_iterations is not None else invariants.get("max_iterations", 300)
-    )
-    experiment_name = f"go2flat_{preset_cfg['name']}"
 
-    # 1. Fail-closed config parity & IVF contract gate
-    parity = validate_config_pair(resolved_params_dir, preset_name=preset_cfg["name"])
-    env_meta = collect_public_safe_environment(hardware_label)
 
-    if not parity["publication_safe"] and not allow_confounded_historical:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "config_parity.json").write_text(
-            json.dumps(parity, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+def copy_params(src: Path, dst: Path, backend: str, isaaclab: Path) -> None:
+    """Copy one backend's env.yaml and agent.yaml, replacing the local Isaac Lab path."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for kind in ("env", "agent"):
+        text = (src / f"{kind}.yaml").read_text(encoding="utf-8")
+        (dst / f"{kind}_{backend}.yaml").write_text(
+            text.replace(str(isaaclab), "$ISAACLAB_PATH"), encoding="utf-8"
         )
-        (out_dir / "config_parity.md").write_text(render_markdown(parity), encoding="utf-8")
-        refusal = {
-            "schema_version": 1,
-            "status": "REFUSED_CONFOUNDED_CONFIG",
-            "preset": preset_cfg["name"],
-            "provenance_tag": "refused-confounded",
-            "publication_safe": False,
-            "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "environment": env_meta,
-            "config_digests": parity["digests"],
-            "ivf_contract": parity["ivf_contract"],
-            "blocking_differences": parity["blocking_differences"],
-        }
-        (out_dir / "benchmark_manifest.json").write_text(
-            json.dumps(refusal, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        return EXIT_CONFOUNDED, refusal
 
-    if not parity["publication_safe"]:
-        provenance_tag = "confounded-historical"
-    elif dry_run:
-        provenance_tag = "matched-preflight-only"
-    else:
-        provenance_tag = "matched-live-gpu"
 
-    planned_commands = build_arm_commands(
-        preset_cfg,
-        seeds=eff_seeds,
-        num_envs=eff_num_envs,
-        max_iterations=eff_max_iters,
-        experiment_name=experiment_name,
-    )
+def other_gpu_processes() -> list[str]:
+    if shutil.which("nvidia-smi") is None:
+        return []
+    out = subprocess.run(
+        ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader"],
+        capture_output=True, text=True, timeout=30,
+    )  # fmt: skip
+    return [line for line in out.stdout.splitlines() if line.strip()]
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "config_parity.json").write_text(
-        json.dumps(parity, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    (out_dir / "config_parity.md").write_text(render_markdown(parity), encoding="utf-8")
 
-    manifest: dict[str, Any] = {
-        "schema_version": 1,
-        "status": "PREFLIGHT_VERIFIED" if dry_run else "PENDING_LIVE_EXECUTION",
-        "preset": preset_cfg["name"],
-        "task": preset_cfg["task"],
-        "dr_profile": parity["dr_profile"],
-        "provenance_tag": provenance_tag,
-        "publication_safe": parity["publication_safe"],
-        "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "parameters": {
-            "seeds": eff_seeds,
-            "num_envs": eff_num_envs,
-            "max_iterations": eff_max_iters,
-            "experiment_name": experiment_name,
+def write_json(path: Path, value: object) -> None:
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def git_commit(repo: Path) -> str:
+    out = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return out.stdout.strip() or "unknown"
+
+
+def resolve_and_gate(python: str, preset: dict, args: argparse.Namespace, out: Path, isaaclab: Path) -> bool:
+    results = []
+    for seed in args.seeds:
+        params = out / "resolved" / f"s{seed}"
+        for backend in BACKENDS:
+            raw = out / "resolved" / f"raw_{backend}_s{seed}"
+            command = [
+                python, str(BENCH_DIR / "scripts" / "resolve_configs.py"),
+                *common_args(preset, backend, seed, args),
+                "--out", str(raw), *preset["overrides"][backend],
+            ]  # fmt: skip
+            proc = subprocess.run(command, cwd=out, capture_output=True, text=True, timeout=600)
+            if proc.returncode != 0:
+                print(proc.stdout[-2000:], proc.stderr[-2000:], sep="\n", file=sys.stderr)
+                raise RuntimeError(f"config resolution failed for {backend} seed {seed}")
+            copy_params(raw, params, backend, isaaclab)
+            shutil.rmtree(raw)
+        results.append(gate(params, preset, seed, args))
+    write_json(out / "parity_before_launch.json", results)
+    for result in results:
+        for problem in result["problems"]:
+            print(f"[PARITY] seed {result['seed']}: {problem}", file=sys.stderr)
+    return all(r["matched"] for r in results)
+
+
+def run(args: argparse.Namespace) -> int:
+    preset = load_yaml(args.preset)
+    args.seeds = args.seeds if args.seeds is not None else preset["seeds"]
+    args.experiment_name = f"pnb_{preset['name']}_{time.strftime('%Y%m%dT%H%M%S')}"
+
+    if args.plan:
+        for backend, seed in schedule(args.seeds):
+            print(" ".join(train_command("$ISAACLAB_PYTHON", preset, backend, seed, args)))
+        return EXIT_OK
+
+    isaaclab = Path(os.environ.get("ISAACLAB_PATH", "")).resolve()
+    python = os.environ.get("ISAACLAB_PYTHON", "")
+    if not os.environ.get("ISAACLAB_PATH") or not isaaclab.is_dir() or not Path(python).is_file():
+        print("Set ISAACLAB_PATH and ISAACLAB_PYTHON.", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+    out = args.out_dir.resolve()
+    if out.exists() and any(out.iterdir()):
+        print(f"{out} is not empty; results from two sweeps must not mix.", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+    if not args.resolve_only and (busy := other_gpu_processes()):
+        print(f"GPU already has compute processes, not timing on it: {busy}", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+    out.mkdir(parents=True, exist_ok=True)
+
+    if not resolve_and_gate(python, preset, args, out, isaaclab):
+        print("[BENCHMARK] refused: configs are not matched. Nothing was trained.", file=sys.stderr)
+        return EXIT_UNMATCHED
+    if args.resolve_only:
+        print(f"[BENCHMARK] configs matched for seeds {args.seeds}")
+        return EXIT_OK
+
+    versions = subprocess.run([python, "-c", VERSION_PROBE], capture_output=True, text=True, timeout=120)
+    write_json(
+        out / "run_record.json",
+        {
+            "preset": preset["name"],
+            "seeds": args.seeds,
+            "num_envs": args.num_envs or preset["num_envs"],
+            "max_iterations": args.max_iterations or preset["max_iterations"],
+            "bench_commit": git_commit(BENCH_DIR),
+            "isaaclab_commit": git_commit(isaaclab),
+            "versions": json.loads(versions.stdout) if versions.returncode == 0 else "unavailable",
+            "hardware": args.hardware_label,
         },
-        "environment": env_meta,
-        "config_digests": parity["digests"],
-        "ivf_contract": parity["ivf_contract"],
-        "planned_commands": planned_commands,
-    }
-
-    if dry_run:
-        (out_dir / "benchmark_manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        return EXIT_PASS, manifest
-
-    # 2. Live execution requires ISAACLAB_PATH and ISAACLAB_PYTHON
-    isaaclab_path_str = os.environ.get("ISAACLAB_PATH")
-    isaaclab_python_str = os.environ.get("ISAACLAB_PYTHON")
-    if not isaaclab_path_str or not isaaclab_python_str:
-        manifest["status"] = "BLOCKED_SIMULATOR_UNAVAILABLE"
-        manifest["blocker"] = (
-            "Live execution requires ISAACLAB_PATH and ISAACLAB_PYTHON pointing to an Isaac Lab 3.0 "
-            "checkout and Python interpreter with PhysX + Newton/MuJoCo-Warp on a compatible NVIDIA GPU."
-        )
-        (out_dir / "benchmark_manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        return EXIT_UNAVAILABLE, manifest
-
-    isaaclab_path = Path(isaaclab_path_str).resolve()
-    isaaclab_python = Path(isaaclab_python_str)
-    if not isaaclab_path.is_dir() or not isaaclab_python.is_file():
-        manifest["status"] = "BLOCKED_SIMULATOR_UNAVAILABLE"
-        manifest["blocker"] = (
-            f"Configured ISAACLAB_PATH ({isaaclab_path}) or "
-            f"ISAACLAB_PYTHON ({isaaclab_python}) does not exist."
-        )
-        (out_dir / "benchmark_manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        return EXIT_UNAVAILABLE, manifest
-
-    # 3. Execute live arms sequentially & verify post-run dumped configs
-    live_commands = build_arm_commands(
-        preset_cfg,
-        seeds=eff_seeds,
-        num_envs=eff_num_envs,
-        max_iterations=eff_max_iters,
-        experiment_name=experiment_name,
-        isaaclab_python=str(isaaclab_python),
     )
-    logs_dir = out_dir / "logs"
-    post_params_dir = out_dir / "params"
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    post_params_dir.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "PYTHONUNBUFFERED": "1"}
+    (out / "logs").mkdir()
+    rows: list[dict] = []
+    fields = ["backend", "seed", "run_name", "exit_code", "total_wall_s", "log_dir"]
+    done: set[tuple[str, int]] = set()
+    for backend, seed in schedule(args.seeds):
+        name = f"{backend}_s{seed}"
+        started = time.perf_counter()
+        with (out / "logs" / f"{name}.log").open("w", encoding="utf-8") as log:
+            try:
+                code = subprocess.run(
+                    train_command(python, preset, backend, seed, args),
+                    cwd=isaaclab, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=args.run_timeout,
+                ).returncode  # fmt: skip
+            except subprocess.TimeoutExpired:
+                code = -1
+        wall = time.perf_counter() - started
+        found = sorted((isaaclab / "logs" / "rsl_rl" / args.experiment_name).glob(f"*_{name}"))
+        log_dir = str(found[-1]).replace(str(isaaclab), "$ISAACLAB_PATH") if found else ""
+        rows.append(dict(zip(fields, [backend, seed, name, code, f"{wall:.3f}", log_dir], strict=True)))
+        with (out / "manifest.csv").open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+        if code != 0 or not found:
+            print(f"[BENCHMARK] stop: {name} exit={code} log_dir={log_dir!r}", file=sys.stderr)
+            return EXIT_RUN_FAILED
+        copy_params(found[-1] / "params", out / "params" / f"s{seed}", backend, isaaclab)
+        done.add((backend, seed))
+        if all((b, seed) in done for b in BACKENDS):
+            result = gate(out / "params" / f"s{seed}", preset, seed, args)
+            write_json(out / "params" / f"s{seed}" / "parity.json", result)
+            if not result["matched"]:
+                print(f"[BENCHMARK] stop: seed {seed} ran unmatched: {result['problems']}", file=sys.stderr)
+                return EXIT_UNMATCHED
 
-    run_env = os.environ.copy()
-    run_env["OMNI_KIT_ACCEPT_EULA"] = "YES"
-    run_env["PYTHONUNBUFFERED"] = "1"
-
-    manifest_rows: list[dict[str, Any]] = []
-    for entry in live_commands:
-        log_file = logs_dir / f"train_{entry['run_name']}.log"
-        t0 = time.perf_counter()
-        with log_file.open("w", encoding="utf-8") as lf:
-            proc = subprocess.run(
-                entry["command"], cwd=str(isaaclab_path), env=run_env, stdout=lf, stderr=subprocess.STDOUT
-            )
-        wall_s = time.perf_counter() - t0
-        exp_root = isaaclab_path / "logs" / "rsl_rl" / experiment_name
-        matches = sorted(
-            exp_root.glob(f"*_{entry['run_name']}"), key=lambda p: p.stat().st_mtime, reverse=True
-        )
-        run_log_dir = matches[0] if matches else None
-        sanitized_log_dir = (
-            str(run_log_dir).replace(str(isaaclab_path), "$ISAACLAB_PATH") if run_log_dir else ""
-        )
-        manifest_rows.append(
-            {
-                "backend": entry["backend"],
-                "seed": entry["seed"],
-                "run_name": entry["run_name"],
-                "exit_code": proc.returncode,
-                "total_wall_s": f"{wall_s:.6f}",
-                "log_dir": sanitized_log_dir,
-            }
-        )
-        if entry["seed"] == eff_seeds[0] and run_log_dir is not None:
-            _sanitize_yaml_paths(
-                run_log_dir / "params" / "env.yaml",
-                post_params_dir / f"env_{entry['backend']}.yaml",
-                isaaclab_path,
-            )
-            _sanitize_yaml_paths(
-                run_log_dir / "params" / "agent.yaml",
-                post_params_dir / f"agent_{entry['backend']}.yaml",
-                isaaclab_path,
-            )
-
-    csv_path = out_dir / "manifest_live.csv"
-    with csv_path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle, fieldnames=["backend", "seed", "run_name", "exit_code", "total_wall_s", "log_dir"]
-        )
-        writer.writeheader()
-        writer.writerows(manifest_rows)
-
-    # Post-run fail-closed config-parity re-verification on actual dumped YAMLs
-    post_parity = validate_config_pair(
-        post_params_dir, manifest_path=csv_path, preset_name=preset_cfg["name"]
-    )
-    manifest["post_run_config_parity"] = {
-        "publication_safe": post_parity["publication_safe"],
-        "dr_profile": post_parity["dr_profile"],
-        "digests": post_parity["digests"],
-        "ivf_contract": post_parity["ivf_contract"],
-    }
-    manifest["status"] = "COMPLETED_VERIFIED" if post_parity["publication_safe"] else "POST_RUN_PARITY_FAILED"
-    (out_dir / "benchmark_manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    if not post_parity["publication_safe"] and not allow_confounded_historical:
-        return EXIT_CONFOUNDED, manifest
-    return EXIT_PASS, manifest
+    parse = [python, str(BENCH_DIR / "scripts" / "parse_events.py"), str(out / "manifest.csv")]
+    subprocess.run(
+        [*parse, str(out / "results.csv")],
+        env={**env, "ISAACLAB_PATH": str(isaaclab)}, check=True, timeout=600,
+    )  # fmt: skip
+    return analyze_matched.main(["--run-dir", str(out), "--preset", str(args.preset)])
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--preset",
-        choices=["matched_without_dr", "matched_with_dr", "historical_stock"],
-        default="matched_without_dr",
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--preset-file", type=Path, default=None)
-    parser.add_argument("--params-dir", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=BENCH_DIR / "results" / "preflight")
+    parser.add_argument("--preset", type=Path, default=DEFAULT_PRESET)
+    parser.add_argument("--out-dir", type=Path, default=BENCH_DIR / "results" / "matched_run")
     parser.add_argument("--seeds", type=int, nargs="+", default=None)
     parser.add_argument("--num-envs", type=int, default=None)
     parser.add_argument("--max-iterations", type=int, default=None)
-    parser.add_argument("--dry-run", "--preflight-only", dest="dry_run", action="store_true")
-    parser.add_argument("--allow-confounded-historical", action="store_true")
-    parser.add_argument("--hardware-label", type=str, default="unspecified-cpu-preflight")
-    args = parser.parse_args(argv)
-
-    code, manifest = run_benchmark(
-        preset=args.preset,
-        preset_file=args.preset_file,
-        params_dir=args.params_dir,
-        out_dir=args.out_dir,
-        seeds=args.seeds,
-        num_envs=args.num_envs,
-        max_iterations=args.max_iterations,
-        dry_run=args.dry_run,
-        allow_confounded_historical=args.allow_confounded_historical,
-        hardware_label=args.hardware_label,
-    )
-    print(
-        f"[BENCHMARK] status={manifest['status']} preset={manifest['preset']} "
-        f"provenance={manifest['provenance_tag']} publication_safe={manifest['publication_safe']}"
-    )
-    if code != 0 and "blocker" in manifest:
-        print(f"[BENCHMARK] blocker: {manifest['blocker']}", file=sys.stderr)
-    return code
+    parser.add_argument("--run-timeout", type=float, default=1800.0, help="seconds per training run")
+    parser.add_argument("--hardware-label", default="single consumer NVIDIA GPU")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--resolve-only", action="store_true")
+    try:
+        return run(parser.parse_args(argv))
+    except RuntimeError as error:
+        print(f"[BENCHMARK] {error}", file=sys.stderr)
+        return EXIT_ENVIRONMENT
 
 
 if __name__ == "__main__":

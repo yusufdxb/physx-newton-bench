@@ -19,68 +19,23 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-
-      - name: Sync dependencies (including pinned external IVF)
-        run: uv sync --python ${{ matrix.python }}
-
-      - name: Lint verification, divergence, harness, and test modules
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - name: Lint
         run: >-
           uv run ruff check
           scripts/config_validator.py
-          scripts/analyze_divergence.py
           scripts/run_benchmark.py
-          scripts/generate_report.py
+          scripts/analyze_matched.py
+          scripts/divergence.py
+          scripts/resolve_configs.py
           tests/
-
-      - name: Run full pytest suite
-        run: uv run pytest -v
-
-      - name: Verify IVF offline capability
-        run: uv run ivf doctor --require offline
-
-      - name: Config-parity gate refuses historical confounded configs
+      - run: uv run pytest -v
+      - name: Parity gate passes the resolved matched configs
+        run: uv run python scripts/config_validator.py --params-dir configs/resolved
+      - name: Parity gate refuses the July stock configs
         run: |
-          set +e
-          uv run python scripts/config_validator.py \
-            --params-dir results/strengthen/params \
-            --manifest results/strengthen/manifest10.csv
-          rc=$?
-          set -e
-          test "$rc" -eq 2 || { echo "expected fail-closed exit 2, got $rc"; exit 1; }
-
-      - name: Config-parity gate passes matched configuration presets
-        run: |
-          uv run python scripts/config_validator.py \
-            --params-dir configs/presets/matched_without_dr_params \
-            --preset-name matched_without_dr
-          uv run python scripts/config_validator.py \
-            --params-dir configs/presets/matched_with_dr_params \
-            --preset-name matched_with_dr
-
-      - name: Benchmark harness preflight and fail-closed refusal checks
-        run: |
-          set +e
-          uv run python scripts/run_benchmark.py \
-            --preset historical_stock \
-            --out-dir /tmp/ci-refused \
-            --dry-run
-          rc=$?
-          set -e
-          test "$rc" -eq 2 || { echo "expected harness fail-closed exit 2, got $rc"; exit 1; }
-          uv run python scripts/run_benchmark.py \
-            --preset matched_without_dr \
-            --out-dir /tmp/ci-matched-preflight \
-            --seeds 0 1 2 \
-            --dry-run
-
-      - name: Numerical divergence, IVF sealed validation, and report generation regression
-        run: |
-          uv run python scripts/analyze_divergence.py \
-            --ivf-work-dir /tmp/ci-ivf-work \
-            --out-json /tmp/ci-divergence.json
-          uv run python scripts/generate_report.py \
-            --out-md /tmp/ci-report.md \
-            --out-json /tmp/ci-report.json \
-            --n-boot 500
-          test -s /tmp/ci-report.md
-          test -s /tmp/ci-report.json
+          rc=0
+          uv run python scripts/config_validator.py --params-dir results/strengthen/params || rc=$?
+          test "$rc" -eq 2
+      - name: Run plan prints without a simulator
+        run: uv run python scripts/run_benchmark.py --plan

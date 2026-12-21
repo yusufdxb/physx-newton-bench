@@ -1,7 +1,7 @@
 [project]
 name = "physx-newton-bench"
 version = "0.2.0"
-description = "Matched configuration, IVF contract verification, and divergence analysis for PhysX vs Newton (MuJoCo-Warp) in Isaac Lab 3.0."
+description = "PhysX vs Newton (MuJoCo-Warp) benchmark in Isaac Lab 3.0 with a config-parity gate."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
@@ -32,15 +32,14 @@ ignore = ["B008"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "analyze_matched",
     "analyze_cross_eval",
-    "analyze_divergence",
     "compare_runtime_contracts",
     "compare_semantic_configs",
     "config_validator",
-    "generate_report",
+    "divergence",
     "run_benchmark",
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E501"]
-"scripts/generate_report.py" = ["E501"]

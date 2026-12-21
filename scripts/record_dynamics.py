@@ -39,6 +39,8 @@ p.add_argument("--tag", required=True)
 p.add_argument("--outdir", required=True)
 p.add_argument("--tape", required=True)
 p.add_argument("--horizon", type=int, default=300)
+p.add_argument("--perturb-rad", type=float, default=0.0, help="uniform initial joint offset, for divergence.py")
+p.add_argument("--perturb-seed", type=int, default=0)
 add_launcher_args(p)
 a, h = p.parse_known_args()
 sys.argv = [sys.argv[0]] + h
@@ -94,6 +96,11 @@ def main():
         # ---- deterministic canonical initial state ----
         jp = to_t(d.default_joint_pos, dev).clone()
         jv = torch.zeros_like(jp)
+        if a.perturb_rad:
+            # drawn in canonical joint order so both backends get the same offset per joint
+            offset = np.random.default_rng(a.perturb_seed).uniform(-a.perturb_rad, a.perturb_rad, 12)
+            names = list(d.joint_names)
+            jp[0] += torch.as_tensor([offset[CANON_JOINTS.index(n)] for n in names], dtype=jp.dtype, device=jp.device)
         robot.write_joint_state_to_sim(jp, jv)
         try:
             root_pose = to_t(d.default_root_pose, dev).clone()    # (1,7) pos+quat

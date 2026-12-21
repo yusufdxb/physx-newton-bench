@@ -14,6 +14,16 @@ overrides:
   newton:
     - presets=newton
 
+# Every value of each arm must equal these resolved configs, apart from seed, env count,
+# iteration count and output labels. This pins settings only one engine reads.
+reference_dir: configs/resolved
+
+# Identical in both configs but consumed by PhysX alone, so they match on paper only.
+# Not a complete list; the reference comparison above covers the rest.
+read_by_physx_only:
+  scene.robot.spawn.articulation_props.solver_position_iteration_count: 4
+  scene.robot.spawn.articulation_props.solver_velocity_iteration_count: 0
+
 # Both arms must have exactly these values.
 expected_env:
   sim.dt: 0.005

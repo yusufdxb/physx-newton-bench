@@ -1,8 +1,11 @@
 """The parity gate passes the resolved matched pair and fails every mutation of it."""
 
-import pytest
+import copy
 
-from config_validator import BENCH_DIR, get_path, load_arm, load_yaml, main, validate
+import pytest
+from rollout_cfg import rollout_reference
+
+from config_validator import BENCH_DIR, get_path, load_arm, load_yaml, main, validate, validate_rollout
 
 
 def set_path(cfg, path, value):
@@ -130,3 +133,52 @@ def test_the_format_a_training_run_dumps_passes_once_randomization_is_off(preset
     for arm in (physx, newton):
         arm["agent"]["experiment_name"] = "x"
     assert validate(physx, newton, preset, seed=0)["problems"] == []
+
+
+def leaves(node, path=()):
+    if isinstance(node, dict) and node:
+        for key, value in node.items():
+            yield from leaves(value, (*path, key))
+    else:
+        yield path, node
+
+
+def test_every_value_changed_alike_in_both_arms_is_refused(preset, arms):
+    """One mutation per config leaf, applied to each arm that has it."""
+    accepted = []
+    paths = {(kind, p) for arm in arms for kind in ("env", "agent") for p, _ in leaves(arm[kind])}
+    assert len(paths) > 300
+    for kind, path in sorted(paths):
+        mutated = copy.deepcopy(arms)
+        for arm in mutated:
+            node = arm[kind]
+            for part in path[:-1]:
+                node = node.get(part, {})
+            if path[-1] in node:
+                node[path[-1]] = "mutated"
+        if validate(*mutated, preset, seed=0)["matched"]:
+            accepted.append(f"{kind}.{'.'.join(path)}")
+    # Output locations and labels carry no physics or learning settings.
+    assert accepted == ["agent.experiment_name", "agent.run_name", "env.log_dir"]
+
+
+@pytest.mark.parametrize("name", ["solver_position_iteration_count", "solver_velocity_iteration_count"])
+def test_physx_only_articulation_iterations_are_pinned(preset, arms, name):
+    for arm in arms:
+        set_path(arm["env"], f"scene.robot.spawn.articulation_props.{name}", 1)
+    result = validate(*arms, preset, seed=0)
+    assert not result["matched"]
+    assert any(name in p for p in result["problems"])
+
+
+def test_run_checks_are_not_reported_as_passed_before_a_run(preset, arms):
+    statuses = {(c["id"], c["status"]) for c in validate(*arms, preset, seed=0)["ivf_checks"]}
+    assert {s for i, s in statuses if i in ("V-11", "V-12", "V-19")} == {"not_applicable"}
+
+
+def test_rollout_config_gate(preset, arms):
+    env = rollout_reference(arms[0]["env"])
+    assert validate_rollout(env, preset, "physx") == []
+    set_path(env, "sim.dt", 0.004)
+    assert validate_rollout(env, preset, "physx")
+    assert validate_rollout(arms[0]["env"], preset, "physx"), "a training config is not a rollout config"

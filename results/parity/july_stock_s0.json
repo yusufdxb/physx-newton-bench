@@ -59,17 +59,17 @@
     {
       "id": "V-11",
       "name": "baseline run is complete",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-11",
       "name": "candidate run is complete",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-12",
       "name": "warm-up is declared",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-13",
@@ -79,7 +79,7 @@
     {
       "id": "V-19",
       "name": "subjects are distinct content",
-      "status": "pass"
+      "status": "not_applicable"
     }
   ],
   "ivf_reason_codes": [
@@ -91,11 +91,21 @@
   "problems": [
     "physx env.events.physics_material: must be disabled",
     "physx env.events.add_base_mass: must be disabled",
+    "physx env.events.add_base_mass: differs from the reference: expected '<absent>', got {'func': 'isaaclab.envs.mdp.events:randomize_rigid_body_mass', 'interval_range_s",
+    "physx env.events.physics_material: differs from the reference: expected '<absent>', got {'func': 'isaaclab.envs.mdp.events:randomize_rigid_body_material', 'interval_ran",
     "arms differ at env.events.add_base_mass: physx={'func': 'isaaclab.envs.mdp.events:randomize_rigid_body_mass', 'interval_range_s newton='<absent>'",
     "arms differ at env.events.physics_material: physx={'func': 'isaaclab.envs.mdp.events:randomize_rigid_body_material', 'interval_ran newton='<absent>'",
     "ivf V-09 task variant matches: IVF-CONTROL-TASK-VARIANT-MISMATCH"
   ],
+  "read_by_physx_only": {
+    "scene.robot.spawn.articulation_props.solver_position_iteration_count": 4,
+    "scene.robot.spawn.articulation_props.solver_velocity_iteration_count": 0
+  },
   "seed": 0,
+  "seed_normalized_sha256": {
+    "newton": "12ace814e7632ac02cf0526783b05824e689b122f7323363054d4df85ea652b8",
+    "physx": "0bc41f738e2221f11ac488587240d5362283e2d39ddfbe03f0876788fe15a8b7"
+  },
   "unmatched_by_engine_design": {
     "newton": {
       "scene.contact_forces.class_type": "isaaclab_newton.sensors.contact_sensor.contact_sensor:ContactSensor",

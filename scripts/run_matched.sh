@@ -7,6 +7,12 @@ BENCH="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$BENCH/results/matched_run}"
 export OMNI_KIT_ACCEPT_EULA=YES
 
+# Nothing left over from an earlier attempt may be read as a result of this one.
+if [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
+  echo "$OUT is not empty" >&2
+  exit 3
+fi
+
 # Arm 1: matched training sweep. Refuses before training if the configs are not matched.
 (cd "$BENCH" && uv run python scripts/run_benchmark.py --out-dir "$OUT/training")
 
@@ -23,6 +29,8 @@ for backend in physx newton; do
       --perturb-rad "$rad" --perturb-seed "$k" \
       presets="$backend" > "$DYN/${backend}_p$k.log" 2>&1
     test -f "$DYN/traj_${backend}_p$k.npz"
+    (cd "$BENCH" && uv run python scripts/config_validator.py \
+      --rollout-env "$DYN/env_${backend}_p$k.yaml" --backend "$backend")
   done
 done
 (cd "$BENCH" && uv run python scripts/divergence.py \

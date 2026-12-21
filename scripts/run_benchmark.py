@@ -114,6 +114,10 @@ def resolve_and_gate(python: str, preset: dict, args: argparse.Namespace, out: P
             copy_params(raw, params, backend, isaaclab)
             shutil.rmtree(raw)
         results.append(gate(params, preset, seed, args))
+    for result in results:
+        if result["seed_normalized_sha256"] != results[0]["seed_normalized_sha256"]:
+            result["matched"] = False
+            result["problems"].append(f"config differs from seed {results[0]['seed']}")
     write_json(out / "parity_before_launch.json", results)
     for result in results:
         for problem in result["problems"]:
@@ -171,6 +175,8 @@ def run(args: argparse.Namespace) -> int:
     rows: list[dict] = []
     fields = ["backend", "seed", "run_name", "exit_code", "total_wall_s", "log_dir"]
     done: set[tuple[str, int]] = set()
+    before = json.loads((out / "parity_before_launch.json").read_text(encoding="utf-8"))
+    planned = {r["seed"]: r["seed_normalized_sha256"] for r in before}
     for backend, seed in schedule(args.seeds):
         name = f"{backend}_s{seed}"
         started = time.perf_counter()
@@ -197,6 +203,9 @@ def run(args: argparse.Namespace) -> int:
         done.add((backend, seed))
         if all((b, seed) in done for b in BACKENDS):
             result = gate(out / "params" / f"s{seed}", preset, seed, args)
+            if result["seed_normalized_sha256"] != planned[seed]:
+                result["matched"] = False
+                result["problems"].append("dumped config differs from the one resolved before launch")
             write_json(out / "params" / f"s{seed}" / "parity.json", result)
             if not result["matched"]:
                 print(f"[BENCHMARK] stop: seed {seed} ran unmatched: {result['problems']}", file=sys.stderr)

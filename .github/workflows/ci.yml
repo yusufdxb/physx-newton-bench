@@ -28,6 +28,7 @@ jobs:
           scripts/analyze_matched.py
           scripts/divergence.py
           scripts/resolve_configs.py
+          scripts/rollout_cfg.py
           tests/
       - run: uv run pytest -v
       - name: Parity gate passes the resolved matched configs

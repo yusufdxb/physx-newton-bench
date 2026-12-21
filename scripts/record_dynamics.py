@@ -14,6 +14,8 @@ import gymnasium as gym
 import torch
 import warp as wp
 import isaaclab_tasks  # noqa
+from isaaclab.utils.io import dump_yaml
+from rollout_cfg import apply_rollout_overrides
 from isaaclab_tasks.utils import add_launcher_args, launch_simulation, resolve_task_config
 
 
@@ -76,20 +78,13 @@ def main():
         env_cfg.scene.num_envs = 1
         if a.device is not None:
             env_cfg.sim.device = a.device
-        # kill all stochastic events
-        for ev in ("base_external_force_torque", "reset_base", "reset_robot_joints",
-                   "push_robot", "physics_material", "add_base_mass", "base_com"):
-            if hasattr(env_cfg.events, ev):
-                setattr(env_cfg.events, ev, None)
-        # no obs corruption; no falling auto-reset
-        if hasattr(env_cfg.observations.policy, "enable_corruption"):
-            env_cfg.observations.policy.enable_corruption = False
-        if hasattr(env_cfg.terminations, "base_contact"):
-            env_cfg.terminations.base_contact = None
+        apply_rollout_overrides(env_cfg)  # no randomization, no obs noise, no fall reset
 
         env = gym.make(a.task, cfg=env_cfg)
         dev = env.unwrapped.device
         env.reset()
+        # what this recording really used, for config_validator.py --rollout-env
+        dump_yaml(os.path.join(a.outdir, f"env_{a.tag}.yaml"), env_cfg)
         robot = env.unwrapped.scene["robot"]
         d = robot.data
 
@@ -143,10 +138,11 @@ def main():
         env_tape = tape[:, env_perm]
         # state remap env->canonical: canon[:,c] = env[:, joint_names.index(CANON[c])]
         inv_perm = [jn.index(cj) for cj in CANON_JOINTS]
-        foot_idx_canon = [body_names.index(f) for f in FOOT_CANON]
 
         rec = {k: [] for k in ["root_pos", "root_quat", "joint_pos", "joint_vel", "foot_force"]}
         cs = env.unwrapped.scene["contact_forces"]
+        # the sensor orders bodies differently from the articulation, so ask the sensor
+        foot_idx_canon = list(cs.find_sensors(FOOT_CANON, preserve_order=True)[0])
         for ti in range(H):
             # record state BEFORE applying action (t = ti), remapped to canonical order
             rec["root_pos"].append(to_np(d.root_pos_w)[0].copy())

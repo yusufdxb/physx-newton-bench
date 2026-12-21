@@ -59,17 +59,17 @@
     {
       "id": "V-11",
       "name": "baseline run is complete",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-11",
       "name": "candidate run is complete",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-12",
       "name": "warm-up is declared",
-      "status": "pass"
+      "status": "not_applicable"
     },
     {
       "id": "V-13",
@@ -79,7 +79,7 @@
     {
       "id": "V-19",
       "name": "subjects are distinct content",
-      "status": "pass"
+      "status": "not_applicable"
     }
   ],
   "ivf_reason_codes": [],
@@ -87,7 +87,15 @@
   "matched": true,
   "preset": "matched_without_dr",
   "problems": [],
+  "read_by_physx_only": {
+    "scene.robot.spawn.articulation_props.solver_position_iteration_count": 4,
+    "scene.robot.spawn.articulation_props.solver_velocity_iteration_count": 0
+  },
   "seed": 0,
+  "seed_normalized_sha256": {
+    "newton": "12ace814e7632ac02cf0526783b05824e689b122f7323363054d4df85ea652b8",
+    "physx": "058231127be7085af12664c5844abb84050e031cd5e5f548b6345b7286e0bf55"
+  },
   "unmatched_by_engine_design": {
     "newton": {
       "scene.contact_forces.class_type": "isaaclab_newton.sensors.contact_sensor.contact_sensor:ContactSensor",

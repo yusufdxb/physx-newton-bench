@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Summarize a matched sweep written by run_benchmark.py.
 
-Refuses (exit 2) unless every seed's dumped configs pass the parity gate again, and
+Refuses (exit 2) unless every seed's dumped configs pass the parity gate again and are
+the same, seed aside, as each other and as the configs resolved before launch, and
 (exit 1) unless every run exited 0 and logged all its iterations. The first
 WARMUP_ITERATIONS of each run are left out of throughput. Intervals are 95%
 percentile bootstrap over seeds; with fewer than 3 seeds none is reported.
@@ -41,9 +42,19 @@ def bootstrap(n: int, statistic) -> list[float] | None:
     return [float(np.percentile(reps, 2.5)), float(np.percentile(reps, 97.5))]
 
 
+def require_one_config(planned: dict[int, dict], dumped: dict[int, dict]) -> None:
+    """Refuse to pool seeds whose seed-normalized config hashes differ."""
+    expected = planned.get(next(iter(dumped)))
+    for seed, hashes in dumped.items():
+        if expected is None or planned.get(seed) != expected or hashes != expected:
+            raise UnmatchedError(f"seed {seed} does not share one config with the sweep, not pooling")
+
+
 def summarize(run_dir: Path, preset: dict) -> dict:
     record = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8"))
     seeds, iterations = record["seeds"], record["max_iterations"]
+    before = json.loads((run_dir / "parity_before_launch.json").read_text(encoding="utf-8"))
+    dumped = {}
     for seed in seeds:
         result = validate_dir(
             run_dir / "params" / f"s{seed}", preset, seed=seed,
@@ -51,6 +62,8 @@ def summarize(run_dir: Path, preset: dict) -> dict:
         )  # fmt: skip
         if not result["matched"]:
             raise UnmatchedError(f"seed {seed} is not matched: {result['problems']}")
+        dumped[seed] = result["seed_normalized_sha256"]
+    require_one_config({r["seed"]: r["seed_normalized_sha256"] for r in before}, dumped)
 
     with (run_dir / "manifest.csv").open(encoding="utf-8") as handle:
         exits = {(r["backend"], int(r["seed"])): r["exit_code"] for r in csv.DictReader(handle)}
@@ -90,8 +103,8 @@ def summarize(run_dir: Path, preset: dict) -> dict:
         "arms": arms,
         "newton_over_physx_training_fps": {"value": ratio(np.arange(n)), "ci95": bootstrap(n, ratio)},
         "physx_minus_newton_final_reward": {
-            "mean": float(difference.mean()),
-            "ci95": bootstrap(n, lambda i: difference[i].mean()),
+            "iqm": iqm(difference),
+            "ci95": bootstrap(n, lambda i: iqm(difference[i])),
         },
         "unmatched_by_engine_design": preset["backend_specific"],
         "unverifiable": preset["unverifiable"],
@@ -122,7 +135,7 @@ def render(summary: dict) -> str:
     lines += [
         "",
         f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}",
-        f"PhysX - Newton final reward (mean over seeds): {fmt(diff['mean'], diff['ci95'], 2)}",
+        f"PhysX - Newton final reward (IQM of paired seeds): {fmt(diff['iqm'], diff['ci95'], 2)}",
         "",
         "Matched configuration is not matched physics. Not covered by the parity gate:",
         "",

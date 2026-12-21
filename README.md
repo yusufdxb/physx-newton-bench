@@ -41,8 +41,8 @@ Three things are measured:
   matches your workload.
 - In the committed run, at equal wall-clock Newton is ahead, and at equal
   iterations PhysX converges higher (see both learning-curve figures in
-  [report.md](report.md)). The reward gap describes the two arms as configured;
-  the backend-only value comes from the rerun described under Roadmap.
+  [report.md](report.md)). The reward gap describes the two arms as configured.
+  No backend-only value has been measured.
 - Newton's near-flat memory curve (304→566 MiB while quadrupling envs, vs
   2451→3553 MiB for PhysX) directly buys `num_envs` headroom on
   memory-constrained GPUs. The VRAM figures are stock-config footprints: the
@@ -57,13 +57,15 @@ The committed numbers above come from stock configs and are not a matched compar
 For a rerun, `scripts/run_benchmark.py` resolves the configs each run would use from the
 installed Isaac Lab, and refuses to train unless the PhysX and Newton arms match:
 
-- every value outside a declared list must be identical (timestep, decimation, env count,
-  actuator gains and armature as configured, contact materials, observations, rewards,
-  terminations, events, PPO settings, seeds);
-- each value that cannot match because the engines differ (solver blocks, contact sensor
-  class) is pinned in
-  [`configs/presets/matched_without_dr.yaml`](configs/presets/matched_without_dr.yaml),
-  so changing one, or a new one appearing, also fails;
+- each arm must equal the reference configs in `configs/resolved/` value by value, apart
+  from seed, env count, iteration count (checked against the request) and output labels,
+  so a setting only one engine reads cannot change unnoticed, even in both arms at once;
+- the two arms must be identical outside the values that cannot match because the
+  engines differ (solver blocks, contact sensor class), which
+  [`configs/presets/matched_without_dr.yaml`](configs/presets/matched_without_dr.yaml)
+  lists, along with values such as articulation iteration counts that are identical on
+  paper but read by PhysX only;
+- all seeds of a sweep must share one config, or nothing is pooled;
 - the control checks are made by the validity layer of
   [`ivf`](https://github.com/yusufdxb/ivf), pinned by commit in `pyproject.toml`;
 - the configs a run dumps are checked again, and analysis re-checks them before it
@@ -104,10 +106,12 @@ ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python scripts
 
 Fixed before any run:
 
-- throughput is mean fps per run without the first 10 iterations; reward is the last
-  iteration; both are IQM over seeds with a 95% bootstrap interval;
+- throughput is mean fps per run without the first 10 iterations, as IQM over seeds;
+  reward is the last iteration, and the PhysX minus Newton reward difference is the IQM of
+  the per-seed differences; all with 95% bootstrap intervals;
 - a cross-engine trajectory gap counts as excess only above 10 times the largest
-  same-engine gap at that step, and above 1e-4;
+  same-engine gap at that step, and above 1e-4 (growth rates are reported alongside);
+- each rollout's dumped config must pass the rollout form of the gate;
 - nothing is summarized if another process is on the GPU at start, any pair fails the
   gate, a run fails, times out (1800 s) or logs fewer than 300 iterations.
 

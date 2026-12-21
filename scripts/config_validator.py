@@ -2,10 +2,12 @@
 """Refuse a PhysX vs Newton comparison whose two arms are not configured alike.
 
 Input is the pair of resolved configs (env.yaml and agent.yaml per backend), either
-resolved before launch by resolve_configs.py or dumped by a training run. The preset
-declares every value that may differ between the engines. Everything else must be
-identical. IVF's experiment-validity layer (ivf.validity) makes the control checks;
-this module derives the values it judges and pins the preset's declarations.
+resolved before launch by resolve_configs.py or dumped by a training run.
+
+Each arm must equal the preset's reference configs value by value, so a setting that
+only one engine reads cannot be changed unnoticed, even when both configs change alike.
+The two arms must also be identical outside the values the preset declares as backend
+specific. IVF's experiment-validity layer (ivf.validity) makes the control checks.
 
 What a PASS does not cover is listed under `unverifiable` in the preset.
 
@@ -26,6 +28,7 @@ import ivf.signals
 import ivf.validity
 import numpy as np
 import yaml
+from rollout_cfg import rollout_reference
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_PRESET = BENCH_DIR / "configs" / "presets" / "matched_without_dr.yaml"
@@ -41,6 +44,8 @@ REQUIRE_SAME = (
     "asset_identity",  # digest of scene.robot.spawn
     "initial_state_distribution",  # digest of init_state and reset events
 )
+# IVF checks about captured runs. No run is judged here: IVF only sees placeholder rows.
+RUN_CHECKS = ("V-11", "V-12", "V-19")
 UNVERIFIABLE_CONTROLS = ("asset_binary_identity", "initial_state_realization", "backend_internal_state")
 
 
@@ -119,6 +124,65 @@ def _shared_config(arm: dict[str, Any], preset: dict[str, Any], backend: str) ->
     drop_path(shared["env"], "log_dir")
     drop_path(shared["agent"], "run_name")
     return shared
+
+
+def canonical(arm: dict[str, Any]) -> dict[str, Any]:
+    """A config with only what legitimately varies between runs of one setup removed.
+
+    Removed: seed, env count, iteration count (checked separately) and output labels.
+    Isaac Lab also expands a few paths when it creates the environment, so a dumped
+    config is mapped back to the form it had before launch.
+    """
+
+    def unexpand(key: str, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: unexpand(k, v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [unexpand(key, v) for v in value]
+        if isinstance(value, str) and key == "spawn_path" and value.startswith("/World/"):
+            return None
+        if isinstance(value, str) and key == "prim_path":
+            return value.replace("/World/envs/env_.*", "{ENV_REGEX_NS}")
+        return value
+
+    out = unexpand("", copy.deepcopy(arm))
+    env = out["env"]
+    for key in ("log_dir", "seed"):
+        env.pop(key, None)
+    if isinstance(env.get("events"), dict):
+        env["events"] = {k: v for k, v in env["events"].items() if v is not None}
+    scene = env.get("scene") or {}
+    num_envs = scene.pop("num_envs", None)
+    terrain = scene.get("terrain")
+    if isinstance(terrain, dict):
+        if terrain.get("env_spacing") == scene.get("env_spacing"):
+            terrain["env_spacing"] = None
+        if terrain.get("num_envs") == num_envs:
+            terrain["num_envs"] = 1
+    if "agent" in out:
+        for key in ("seed", "max_iterations", "run_name", "experiment_name"):
+            out["agent"].pop(key, None)
+    return out
+
+
+def reference_arm(preset: dict[str, Any], backend: str) -> dict[str, Any]:
+    return load_arm(BENCH_DIR / preset["reference_dir"], backend)
+
+
+def _against_reference(arm: dict, reference: dict, backend: str) -> list[str]:
+    return [
+        f"{backend} {path}: differs from the reference: expected {want!r:.80}, got {got!r:.80}"
+        for path, got, want in recursive_diff(canonical(arm), canonical(reference))
+    ]
+
+
+def validate_rollout(env: dict[str, Any], preset: dict[str, Any], backend: str) -> list[str]:
+    """Problems with the env config an open-loop recording used (see record_dynamics.py)."""
+    reference = rollout_reference(reference_arm(preset, backend)["env"])
+    problems = _against_reference({"env": env}, {"env": reference}, backend)
+    if get_path(env, "scene.num_envs") != 1:
+        problems.append(f"{backend} env.scene.num_envs: a rollout uses 1 env")
+    return problems
 
 
 def _signal_set(role: str, index: int, arm: dict, shared: dict) -> ivf.signals.SignalSet:
@@ -213,6 +277,9 @@ def validate(
             if get_path(env, f"events.{name}") not in (None, ABSENT):
                 problems.append(f"{backend} env.events.{name}: must be disabled")
 
+    for backend in BACKENDS:
+        problems.extend(_against_reference(arms[backend], reference_arm(preset, backend), backend))
+
     differences = recursive_diff(shared["physx"], shared["newton"])
     problems.extend(f"arms differ at {p}: physx={a!r:.80} newton={b!r:.80}" for p, a, b in differences)
 
@@ -235,9 +302,18 @@ def validate(
         "problems": problems,
         "ivf_version": ivf.__version__,
         "ivf_reason_codes": report.reason_codes(),
-        "ivf_checks": [{"id": c.check_id, "name": c.name, "status": c.status} for c in report.checks],
+        "ivf_checks": [
+            {
+                "id": c.check_id,
+                "name": c.name,
+                "status": "not_applicable" if c.check_id in RUN_CHECKS else c.status,
+            }
+            for c in report.checks
+        ],
         "unmatched_by_engine_design": preset["backend_specific"],
         "unverifiable": preset["unverifiable"],
+        "read_by_physx_only": preset["read_by_physx_only"],
+        "seed_normalized_sha256": {b: digest(canonical(arms[b])) for b in BACKENDS},
         "config_sha256": {
             f"{kind}_{b}": digest(arms[b][kind]) for b in BACKENDS for kind in ("env", "agent")
         },
@@ -252,13 +328,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument(
-        "--params-dir", type=Path, required=True, help="holds {env,agent}_{physx,newton}.yaml"
-    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--params-dir", type=Path, help="holds {env,agent}_{physx,newton}.yaml")
+    source.add_argument("--rollout-env", type=Path, help="env yaml dumped by record_dynamics.py")
+    parser.add_argument("--backend", choices=BACKENDS, help="required with --rollout-env")
     parser.add_argument("--preset", type=Path, default=DEFAULT_PRESET)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out-json", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.rollout_env:
+        if not args.backend:
+            parser.error("--rollout-env needs --backend")
+        env = normalize(load_yaml(args.rollout_env))
+        problems = validate_rollout(env, load_yaml(args.preset), args.backend)
+        print(f"[PARITY] rollout {args.backend} problems={len(problems)}")
+        for problem in problems:
+            print(f"  {problem}")
+        return 2 if problems else 0
     result = validate_dir(args.params_dir, load_yaml(args.preset), seed=args.seed)
     if args.out_json:
         args.out_json.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -11,9 +11,9 @@ Exit codes as for run_benchmark.py.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -36,13 +36,16 @@ from harness import (
     ResumeRefused,
     Stopped,
     YieldCommandFailed,
+    atomic_write,
     check_stop,
+    disk_shortage,
     file_digest,
     fingerprint,
     handle_stop_signals,
     open_record,
     run_group,
     say,
+    sync_tree,
     yield_requested,
 )
 
@@ -92,7 +95,7 @@ def run(args: argparse.Namespace) -> int:
     identity = fingerprint(python, isaaclab, args.preset, tape_sha256=file_digest(TAPE))
     _, resumed = open_record(out, identity)
     if not (out / "tape.npz").is_file():
-        shutil.copy(TAPE, out / "tape.npz")
+        atomic_write(out / "tape.npz", TAPE.read_bytes())
     elif file_digest(out / "tape.npz") != file_digest(TAPE):
         raise ResumeRefused("the action tape in the output directory was changed")
     (out / "load").mkdir(exist_ok=True)
@@ -113,6 +116,9 @@ def run(args: argparse.Namespace) -> int:
         for leftover in (trajectory, out / f"env_{tag}.yaml", out / f"model_{tag}.json"):
             leftover.unlink(missing_ok=True)
         check_stop()
+        if shortage := disk_shortage(out):
+            say(f"[ROLLOUT] stop before {tag}: {shortage}; free space and run again")
+            return EXIT_YIELDED
         if yield_requested(args.yield_command):
             print(f"[ROLLOUT] yielded before {tag}; run the same command to resume")
             return EXIT_YIELDED
@@ -138,7 +144,8 @@ def run(args: argparse.Namespace) -> int:
             attempts.end(number, "rejected", problems=problems)
             say(f"[ROLLOUT] stop: {tag}: {problems}")
             return 2 if (out / f"env_{tag}.yaml").is_file() and trajectory.is_file() else 1
-        (out / "load" / f"{tag}.json").write_text(json.dumps(load, sort_keys=True) + "\n", encoding="utf-8")
+        sync_tree(out)
+        atomic_write(out / "load" / f"{tag}.json", json.dumps(load, sort_keys=True) + "\n")
         attempts.end(number, "finished", sha256=file_digest(trajectory))
 
     def files(backend: str) -> list[str]:
@@ -172,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
     except (RuntimeError, ResumeRefused, YieldCommandFailed) as error:
         say(f"[ROLLOUT] {error}")
         return 3
+    except OSError as error:
+        if error.errno != errno.ENOSPC:
+            raise
+        say(f"[ROLLOUT] the disk is full: {error}; free space and run again")
+        return EXIT_YIELDED
 
 
 if __name__ == "__main__":

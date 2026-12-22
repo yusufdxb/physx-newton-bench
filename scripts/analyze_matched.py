@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from config_validator import BACKENDS, DEFAULT_PRESET, load_yaml, validate_dir
-from harness import AttemptLog, ResumeRefused
+from harness import AttemptLog, ResumeRefused, atomic_write
 from machine_load import LIMITS, violations
 
 WARMUP_ITERATIONS = 10
@@ -238,10 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     except UnmatchedError as error:
         print(f"refused: {error}")
         return 2
-    (args.run_dir / "summary.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    (args.run_dir / "summary.md").write_text(render(summary), encoding="utf-8")
+    atomic_write(args.run_dir / "summary.json", json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    atomic_write(args.run_dir / "summary.md", render(summary))
     print(f"wrote {args.run_dir / 'summary.md'}")
     return 0
 

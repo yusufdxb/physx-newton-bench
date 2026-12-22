@@ -149,11 +149,16 @@ the simulator process but not helpers it started.
 **Resuming.** The same command continues a stopped sweep. Every launch is written to
 `attempts.jsonl` before it starts. A run is finished only if it exited 0, logged every
 iteration and dumped the planned config; unfinished runs are repeated, and every attempt is
-listed in the summary. A finished run is never repeated: if the manifest, its load record
-or its logs no longer agree with the attempt log, or the commit, code, preset, Isaac Lab
-or package versions changed, the sweep is not resumed. The log is a plain file, so this
+listed in the summary. A finished run is never repeated: a manifest row that is missing is
+restored from the attempt log, and if a row, load record or log contradicts it, or the
+commit, code, preset, Isaac Lab or package versions changed, the sweep is not resumed. The log is a plain file, so this
 guards against mistakes and casual re-running, not against someone who rewrites it or
 starts a new directory.
+
+A crash, power cut or full disk does not lock a sweep: state files are written to a
+temporary file, flushed and renamed, and a last line of the attempt log that was cut short
+is dropped. Before each run the harness requires 5 GiB free (a run writes about 7 MB of
+logs; the rest is headroom on a shared disk) and otherwise exits 4.
 
 ### Controlled throughput repeat (not run)
 

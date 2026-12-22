@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
+import io
 import json
 import os
 import shutil
@@ -51,13 +53,16 @@ from harness import (
     ResumeRefused,
     Stopped,
     YieldCommandFailed,
+    atomic_write,
     check_stop,
+    disk_shortage,
     file_digest,
     fingerprint,
     handle_stop_signals,
     open_record,
     run_group,
     say,
+    sync_tree,
     yield_requested,
 )
 from machine_load import violations
@@ -103,9 +108,7 @@ def copy_params(src: Path, dst: Path, backend: str, isaaclab: Path) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     for kind in ("env", "agent"):
         text = (src / f"{kind}.yaml").read_text(encoding="utf-8")
-        (dst / f"{kind}_{backend}.yaml").write_text(
-            text.replace(str(isaaclab), "$ISAACLAB_PATH"), encoding="utf-8"
-        )
+        atomic_write(dst / f"{kind}_{backend}.yaml", text.replace(str(isaaclab), "$ISAACLAB_PATH"))
 
 
 def other_gpu_processes() -> list[str]:
@@ -119,7 +122,7 @@ def other_gpu_processes() -> list[str]:
 
 
 def write_json(path: Path, value: object) -> None:
-    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    atomic_write(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
 def resolve_and_gate(python: str, preset: dict, args: argparse.Namespace, out: Path, isaaclab: Path) -> bool:
@@ -181,12 +184,11 @@ def logged_rewards(python: str, log_dir: str, env: dict, scratch: Path) -> dict[
 
 
 def write_manifest(path: Path, rows: list[dict]) -> None:
-    partial = path.with_suffix(".tmp")
-    with partial.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
-    partial.replace(path)
+    text = io.StringIO()
+    writer = csv.DictWriter(text, fieldnames=FIELDS)
+    writer.writeheader()
+    writer.writerows(rows)
+    atomic_write(path, text.getvalue())
 
 
 def read_manifest(path: Path) -> list[dict]:
@@ -202,7 +204,11 @@ def read_manifest(path: Path) -> list[dict]:
 def finished_runs(
     python: str, out: Path, record: dict, planned: dict, env: dict, isaaclab: Path, attempts: AttemptLog
 ) -> list[dict]:
-    """The manifest rows of finished runs, after checking them against the attempt log."""
+    """The manifest rows of finished runs, checked against the attempt log.
+
+    A row the manifest lacks (a crash between the two writes, or an edit) is restored from
+    the log, so the run is kept, not repeated.
+    """
 
     def refuse(run_name: str, why: str) -> None:
         raise ResumeRefused(f"{run_name}: {why}. A finished run is not repeated; start a new directory.")
@@ -210,8 +216,14 @@ def finished_runs(
     rows = read_manifest(out / "manifest.csv")
     finished = attempts.finished()
     names = [row["run_name"] for row in rows]
-    for run_name in sorted(set(names) ^ set(finished)):
+    for run_name in sorted(set(names) - set(finished)):
         refuse(run_name, "the manifest and the attempt log disagree")
+    for run_name, attempt in finished.items():
+        if run_name not in names:
+            print(f"[BENCHMARK] restoring the manifest row of {run_name} from the attempt log")
+            rows.append({key: str(attempt["row"][key]) for key in FIELDS})
+    rows.sort(key=lambda row: finished[row["run_name"]]["attempt"])
+    names = [row["run_name"] for row in rows]
     if len(names) != len(set(names)):
         refuse("manifest", "a run is listed twice")
     experiment = f"$ISAACLAB_PATH/logs/rsl_rl/{record['experiment_name']}/"
@@ -238,8 +250,11 @@ def finished_runs(
 
 
 def planned_hashes(out: Path) -> dict[int, dict]:
-    before = json.loads((out / "parity_before_launch.json").read_text(encoding="utf-8"))
-    return {r["seed"]: r["seed_normalized_sha256"] for r in before}
+    try:
+        before = json.loads((out / "parity_before_launch.json").read_text(encoding="utf-8"))
+        return {r["seed"]: r["seed_normalized_sha256"] for r in before}
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise ResumeRefused(f"parity_before_launch.json is damaged: {error}") from error
 
 
 def gate_pair(out: Path, preset: dict, seed: int, planned: dict, args: argparse.Namespace) -> bool:
@@ -318,6 +333,9 @@ def run(args: argparse.Namespace) -> int:
     for backend, seed in todo:
         name = f"{backend}_s{seed}"
         check_stop()
+        if shortage := disk_shortage(out, isaaclab / "logs"):
+            say(f"[BENCHMARK] stop before {name}: {shortage}; free space and run again")
+            return EXIT_YIELDED
         if yield_requested(args.yield_command):
             print(f"[BENCHMARK] yielded before {name}; run the same command to resume")
             return EXIT_YIELDED
@@ -372,6 +390,7 @@ def run(args: argparse.Namespace) -> int:
             attempts.end(number, "discarded: machine busy", load_violations=problems, **result)
             print(f"[BENCHMARK] {name} ran on a busy machine ({problems}); not kept, run again")
             return EXIT_YIELDED
+        sync_tree(found[-1])  # the simulator's files must survive whatever the log says
         write_json(out / "load" / f"{name}.json", load)
         row = dict(zip(FIELDS, [backend, seed, name, code, f"{wall:.3f}", log_dir], strict=True))
         attempts.end(
@@ -418,6 +437,11 @@ def main(argv: list[str] | None = None) -> int:
     except (RuntimeError, ResumeRefused, YieldCommandFailed) as error:
         say(f"[BENCHMARK] {error}")
         return EXIT_ENVIRONMENT
+    except OSError as error:
+        if error.errno != errno.ENOSPC:
+            raise
+        say(f"[BENCHMARK] the disk is full: {error}; free space and run again")
+        return EXIT_YIELDED
 
 
 if __name__ == "__main__":

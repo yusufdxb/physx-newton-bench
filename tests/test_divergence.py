@@ -61,3 +61,10 @@ def test_bit_identical_repeats_give_no_baseline():
 def test_shape_mismatch_raises():
     with pytest.raises(ValueError):
         distance(np.zeros((3, 2)), np.zeros((4, 2)))
+
+
+def test_excess_reports_known_growth_rates():
+    a, b = linear(1.0, 1.2), linear(2.0, 1.2)
+    result = excess(a, b, [linear(1.001, 1.2)], [linear(2.001, 1.2)], dt=1.0)
+    assert result["cross_growth_per_s"] == pytest.approx(np.log(1.2), rel=1e-6)
+    assert result["baseline_growth_per_s_median"] == pytest.approx(np.log(1.2), rel=1e-6)

@@ -10,6 +10,7 @@ import ctypes
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,6 +27,9 @@ STOP_GRACE_S = 20.0
 GPU_RELEASE_S = 15.0  # how long nvidia-smi may lag behind a process exit
 EXIT_YIELDED = 4  # stopped on request, GPU released, run again to resume
 EXIT_GPU_HELD = 5  # stopped, but the GPU could not be confirmed released
+# Checked before each run. A training run writes about 7 MB of logs (measured); the rest is
+# headroom for simulator caches and other writers on a shared disk during the run.
+MIN_FREE_GIB = 5
 VERSION_PROBE = (
     "import importlib.metadata as m, json; print(json.dumps({p: m.version(p) for p in "
     "('isaaclab','isaaclab_physx','isaaclab_newton','newton','warp-lang','mujoco-warp','rsl-rl-lib','torch')}))"
@@ -34,6 +38,55 @@ VERSION_PROBE = (
 
 class ResumeRefused(Exception):
     """The output directory does not hold a stopped run of exactly this sweep."""
+
+
+def checkpoint(stage: str, path: Path) -> None:
+    """Called around every write of sweep state. Tests kill the harness here."""
+
+
+def _sync_directory(path: Path) -> None:
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def sync_tree(path: Path) -> None:
+    """Flush files another process wrote, before they are recorded as finished."""
+    for file in path.rglob("*"):
+        if file.is_file():
+            with file.open("rb") as handle:
+                os.fsync(handle.fileno())
+
+
+def atomic_write(path: Path, data: str | bytes) -> None:
+    """Temporary file, fsync, rename: a crash leaves the old content or the new one."""
+    data = data.encode("utf-8") if isinstance(data, str) else data
+    partial = path.with_name(path.name + ".tmp")
+    checkpoint("before write", path)
+    with partial.open("wb") as handle:
+        handle.write(data[: len(data) // 2])
+        handle.flush()
+        checkpoint("half written", path)
+        handle.write(data[len(data) // 2 :])
+        handle.flush()
+        os.fsync(handle.fileno())
+    checkpoint("before rename", path)
+    partial.replace(path)
+    _sync_directory(path.parent)
+    checkpoint("after write", path)
+
+
+def disk_shortage(*paths: Path) -> str | None:
+    """A message if any of the file systems is below the minimum free space."""
+    for path in paths:
+        while not path.exists():
+            path = path.parent
+        free = shutil.disk_usage(path).free / 2**30
+        if free < MIN_FREE_GIB:
+            return f"only {free:.1f} GiB free at {path}, need {MIN_FREE_GIB}"
+    return None
 
 
 class Stopped(Exception):
@@ -94,38 +147,53 @@ def yield_requested(command: str | None) -> bool:
     return code == 0
 
 
-def _kill(pids: set[int], sig: int) -> None:
-    for pid in pids:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, sig)
+def identify(pids: set[int]) -> dict[int, int]:
+    """{pid: start time}, so that a later process reusing a pid is not taken for ours."""
+    return {pid: start for pid in pids if (start := machine_load.start_time(pid)) is not None}
 
 
-def _gpu_blockers(seen: set[int], tag: str) -> list[str]:
+def _same_and_running(pid: int, start: int) -> bool:
+    return machine_load.start_time(pid) == start and _running(pid)
+
+
+def _kill(processes: dict[int, int], sig: int) -> None:
+    for pid, start in processes.items():
+        if _same_and_running(pid, start):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+
+
+def _gpu_blockers(seen: dict[int, int], tag: str) -> list[str]:
     pids = machine_load.gpu_compute_pids()
     if pids is None:
         return ["nvidia-smi cannot be queried"]
-    ours = seen | machine_load.run_pids(-1, tag)
-    held = [f"GPU process {pid} is from this run" for pid in pids if pid in ours]
-    # a pid we cannot see at all might be ours under another number
-    unknown = [pid for pid in pids if pid not in ours and not Path(f"/proc/{pid}").exists()]
-    return held + [f"GPU process {pid} cannot be identified" for pid in unknown]
+    tagged = machine_load.run_pids(-1, tag)
+    found = []
+    for pid in pids:
+        start = machine_load.start_time(pid)
+        if pid in tagged or (pid in seen and start in (None, seen[pid])):
+            found.append(f"GPU process {pid} is from this run")
+        elif start is None:  # a pid we cannot see at all might be ours under another number
+            found.append(f"GPU process {pid} cannot be identified")
+    return found
 
 
-def stop_run(process: subprocess.Popen, tag: str, seen: set[int]) -> list[str]:
+def stop_run(process: subprocess.Popen, tag: str, seen: dict[int, int]) -> list[str]:
     """SIGTERM then SIGKILL every process of the run, then check the GPU. Returns problems."""
-    alive: set[int] = set()
+    leader_start = seen.get(process.pid)
+    alive: dict[int, int] = {}
     for sig in (signal.SIGTERM, signal.SIGKILL):
         deadline = time.monotonic() + STOP_GRACE_S
         signalled: set[int] = set()
         while True:
             process.poll()  # reap the leader
-            alive = machine_load.run_pids(process.pid, tag)
-            alive |= {p for p in seen if Path(f"/proc/{p}").exists() and _running(p)}
-            seen |= alive
+            alive = identify(machine_load.run_pids(process.pid, tag, leader_start))
+            alive |= {p: s for p, s in seen.items() if _same_and_running(p, s)}
+            seen.update(alive)
             if not alive or time.monotonic() > deadline:
                 break
-            _kill(alive - signalled, sig)
-            signalled |= alive
+            _kill({p: s for p, s in alive.items() if p not in signalled}, sig)
+            signalled |= set(alive)
             time.sleep(0.1)
         if not alive:
             break
@@ -164,7 +232,7 @@ def run_group(
             command, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT,
             start_new_session=True, preexec_fn=_die_with_parent,
         )  # fmt: skip
-        reason, seen, samples = "exited", {process.pid}, []
+        reason, seen, samples = "exited", identify({process.pid}), []
         try:
             sampler = machine_load.Sampler(process.pid, tag)
             samples = sampler.samples
@@ -185,7 +253,8 @@ def run_group(
                         break
                 if now >= next_sample:
                     next_sample = now + machine_load.SAMPLE_S
-                    seen |= machine_load.run_pids(process.pid, tag)
+                    members = machine_load.run_pids(process.pid, tag, seen.get(process.pid))
+                    seen.update(identify(members))
                     sampler.sample()
                 time.sleep(0.1)
         finally:
@@ -229,17 +298,21 @@ def fingerprint(python: str, isaaclab: Path, preset_path: Path, **extra: object)
 def open_record(out: Path, identity: dict, **new: object) -> tuple[dict, bool]:
     """Start a run record in an empty directory, or accept the matching one. (record, resumed)."""
     path = out / "run_record.json"
-    if out.exists() and any(out.iterdir()):
+    # a crash during the very first write leaves only its temporary file
+    if out.exists() and any(p.name != path.name + ".tmp" for p in out.iterdir()):
         if not path.is_file():
             raise ResumeRefused(f"{out} is not empty and is not a stopped run")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ResumeRefused(f"{path} is damaged: {error}") from error
         changed = sorted(k for k, v in identity.items() if record.get(k) != v)
         if changed:
             raise ResumeRefused(f"{out} was started differently, cannot resume: {', '.join(changed)} changed")
         return record, True
     out.mkdir(parents=True, exist_ok=True)
     record = {**identity, **new}
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    atomic_write(path, json.dumps(record, indent=2, sort_keys=True) + "\n")
     return record, False
 
 
@@ -253,12 +326,17 @@ class AttemptLog:
     def __init__(self, directory: Path):
         self.path = directory / "attempts.jsonl"
 
-    def events(self) -> list[dict]:
+    def _complete(self) -> bytes:
+        """The log up to its last newline; anything after it is a write that was cut short."""
         if not self.path.is_file():
-            return []
+            return b""
+        data = self.path.read_bytes()
+        return data[: data.rfind(b"\n") + 1]
+
+    def events(self) -> list[dict]:
         try:
-            return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
-        except json.JSONDecodeError as error:
+            return [json.loads(line) for line in self._complete().splitlines()]
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
             raise ResumeRefused(f"{self.path} is damaged: {error}") from error
 
     def attempts(self) -> list[dict]:
@@ -269,10 +347,19 @@ class AttemptLog:
         return [out[number] for number in sorted(out)]
 
     def _append(self, event: dict) -> None:
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(event, sort_keys=True) + "\n")
+        line = (json.dumps(event, sort_keys=True) + "\n").encode("utf-8")
+        keep = len(self._complete())
+        checkpoint("before append", self.path)
+        with self.path.open("ab") as handle:
+            handle.truncate(keep)  # drop a torn final line before adding after it
+            handle.write(line[: len(line) // 2])
+            handle.flush()
+            checkpoint("half appended", self.path)
+            handle.write(line[len(line) // 2 :])
             handle.flush()
             os.fsync(handle.fileno())
+        _sync_directory(self.path.parent)
+        checkpoint("after append", self.path)
 
     def start(self, run: str, **fields: object) -> int:
         number = len(self.attempts()) + 1

@@ -18,7 +18,13 @@ export OMNI_KIT_ACCEPT_EULA=YES
 # may be continued (same commit, Isaac Lab, preset) is checked by the two harnesses.
 if [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
   extra="$(ls -A "$OUT" | grep -vxE 'training|dynamics|divergence\.json' || true)"
-  if [ -n "$extra" ] || [ ! -f "$OUT/training/run_record.json" ]; then
+  started=1
+  if [ ! -f "$OUT/training/run_record.json" ]; then
+    # killed before the first record was complete: only its temporary file may be there
+    other="$(ls -A "$OUT/training" 2>/dev/null | grep -vx 'run_record\.json\.tmp' || true)"
+    if [ -n "$other" ] || [ -e "$OUT/dynamics" ] || [ -e "$OUT/divergence.json" ]; then started=""; fi
+  fi
+  if [ -n "$extra" ] || [ -z "$started" ]; then
     echo "$OUT is not empty and is not a stopped run" >&2
     exit 3
   fi

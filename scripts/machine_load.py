@@ -52,7 +52,13 @@ def _stat_fields(pid: int) -> list[str] | None:
         return None
 
 
-def run_pids(pgid: int, tag: str | None = None) -> set[int]:
+def start_time(pid: int) -> int | None:
+    """Kernel start time of a process; with the pid it identifies one process."""
+    fields = _stat_fields(pid)
+    return int(fields[19]) if fields else None
+
+
+def run_pids(pgid: int, tag: str | None = None, leader_start: int | None = None) -> set[int]:
     """Live processes of one run: its process group, its tag, and their descendants.
 
     The tag and the parent links find children that started a session of their own.
@@ -62,7 +68,9 @@ def run_pids(pgid: int, tag: str | None = None) -> set[int]:
         fields = _stat_fields(int(entry.name))
         if fields and fields[0] not in ("Z", "X"):
             table[int(entry.name)] = (int(fields[1]), int(fields[2]))  # parent, group
-    found = {pid for pid, (_, group) in table.items() if group == pgid}
+    # a different process under the leader's pid means the group number was reused
+    reused = leader_start is not None and start_time(pgid) not in (None, leader_start)
+    found = set() if reused else {pid for pid, (_, group) in table.items() if group == pgid}
     if tag:
         marker = f"{RUN_TAG}={tag}".encode()
         for pid in table.keys() - found:

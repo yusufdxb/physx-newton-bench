@@ -44,6 +44,8 @@ def write_params(out, mutate):
         text = text.replace("max_iterations: 300", "max_iterations: " + option("--max_iterations"))
         if backend == "newton" and mutate and kind == "env":
             text = text.replace("decimation: 4", "decimation: 2")
+        if mode == "seed_drift" and seed != "0" and kind == "env":
+            text = text.replace("stiffness: 25.0", "stiffness: 40.0")
         (out / f"{{kind}}.yaml").write_text(text)
 
 
@@ -161,6 +163,7 @@ def test_matched_sweep_alternates_arms_and_excludes_warmup(stub, preset):
     summary = json.loads((out / "summary.json").read_text())
     assert summary["arms"]["physx"]["training_fps"]["per_seed"] == [100, 101, 102]
     assert summary["newton_over_physx_training_fps"]["value"] == pytest.approx(201 / 101)
+    assert set(summary["physx_minus_newton_final_reward"]) == {"iqm", "ci95"}
     low, high = summary["newton_over_physx_training_fps"]["ci95"]
     assert low <= 201 / 101 <= high
     assert str(out.parent) not in (out / "params" / "s0" / "env_physx.yaml").read_text()
@@ -221,7 +224,7 @@ def test_an_attempt_with_no_end_is_repeated_and_stays_listed(stub):
     assert "no end recorded" in outcomes
 
 
-DAMAGE = ["row deleted", "row truncated", "load deleted", "load changed", "config", "log gone",
+DAMAGE = ["row truncated", "load deleted", "load changed", "config", "log gone",
           "other experiment", "log deleted"]  # fmt: skip
 
 
@@ -231,9 +234,7 @@ def test_a_finished_run_that_was_touched_is_not_repeated(stub, damage, capsys):
     row = next(r for r in rows(out) if r.startswith("newton,0,"))
     log = Path(row.rsplit(",", 1)[1].replace("$ISAACLAB_PATH", str(out.parent / "isaaclab")))
     manifest, load = out / "manifest.csv", out / "load" / "newton_s0.json"
-    if damage == "row deleted":
-        manifest.write_text(manifest.read_text().replace(row + "\n", ""))
-    elif damage == "row truncated":
+    if damage == "row truncated":
         manifest.write_text(manifest.read_text().replace(row, row[:20]))
     elif damage == "load deleted":
         load.unlink()
@@ -259,6 +260,20 @@ def test_a_finished_run_that_was_touched_is_not_repeated(stub, damage, capsys):
     code, trained, _ = stub()
     assert code == 3 and trained == first  # nothing was run
     assert "BENCHMARK" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("lost", ["one row", "the whole manifest"])
+def test_missing_manifest_rows_come_back_from_the_log_without_a_new_run(stub, lost):
+    _, first, out = stub("crash")
+    manifest = out / "manifest.csv"
+    before = manifest.read_text()
+    if lost == "one row":
+        manifest.write_text("".join(x for x in before.splitlines(True) if not x.startswith("newton,0,")))
+    else:
+        manifest.unlink()
+    code, trained, _ = stub()
+    assert code == 0 and trained[len(first) :] == SCHEDULE[2:]  # the finished two did not rerun
+    assert manifest.read_text().splitlines()[:3] == before.splitlines()[:3]
 
 
 def test_an_incomplete_run_is_logged_and_repeated(stub):
@@ -356,3 +371,22 @@ def test_plan_prints_exact_overrides(capsys):
     assert run_benchmark.main(["--plan", "--seeds", "0"]) == 0
     physx, newton = capsys.readouterr().out.strip().splitlines()
     assert "env.events.add_base_mass=null" in physx and "presets=newton" in newton
+
+
+def test_seeds_with_different_configs_are_never_pooled(stub):
+    code, trained, out = stub("seed_drift")
+    assert code == 2
+    assert trained == []
+    assert not (out / "summary.json").exists()
+
+
+def test_pooling_check_compares_seed_normalized_hashes():
+    same, other = {"physx": "a", "newton": "b"}, {"physx": "c", "newton": "b"}
+    analyze_matched.require_one_config({0: same, 1: same}, {0: same, 1: same})
+    for planned, dumped in [
+        ({0: same, 1: other}, {0: same, 1: other}),  # seeds differ from each other
+        ({0: same, 1: same}, {0: other, 1: other}),  # all differ from the pre-launch configs
+        ({0: same}, {0: same, 1: same}),  # a seed with no pre-launch record
+    ]:
+        with pytest.raises(analyze_matched.UnmatchedError):
+            analyze_matched.require_one_config(planned, dumped)

@@ -114,8 +114,8 @@ def test_gpu_memory_that_is_not_released_is_reported_loudly(tmp_path, monkeypatc
     mine = []
     real = machine_load.run_pids
 
-    def remember(pgid, tag=None):
-        found = real(pgid, tag)
+    def remember(pgid, tag=None, leader_start=None):
+        found = real(pgid, tag, leader_start)
         mine.extend(found)
         return found
 

@@ -171,3 +171,10 @@ def test_rollouts_of_a_different_setup_are_not_continued(run):
     result, _ = run("ok")
     assert result.returncode == 3
     assert "isaaclab_commit" in result.stderr
+
+
+def test_a_kill_during_the_first_write_does_not_lock_the_directory(run, tmp_path):
+    (tmp_path / "out" / "training").mkdir(parents=True)
+    (tmp_path / "out" / "training" / "run_record.json.tmp").write_text('{"ben')
+    result, out = run("ok")
+    assert result.returncode == 0, result.stderr

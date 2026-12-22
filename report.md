@@ -166,7 +166,13 @@ backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
   contact sensor with the articulation's body order, which differs for PhysX: three
   feet read zero through the hold. The foot-force correlation in
   `results/pillar1/dynamics_summary.json` is withdrawn, and `compare_dynamics.py` now
-  reports none for such a recording. The recorder is fixed but has not been rerun.
+  reports none for such a recording. The fixed
+  recorder was checked on 2026-12-21 on both engines (`scripts/check_foot_contacts.py`,
+  `results/foot_contacts/tilted_drops.json`): standing support is 0.996 (PhysX) and 1.003
+  (Newton) of the robot's weight, and in drops tilted towards each corner no airborne foot
+  reads a force, which no other assignment of the four channels satisfies. A first version
+  of the check, flexing one leg at a time, failed on both engines because the robot tips
+  onto the flexed leg (`leg_lifts_failed.json`). The July recording was not repeated.
 - **Footgun 1: joint and body ordering differ.** PhysX enumerates
   joint-type-major (`FL_hip, FR_hip, RL_hip, …`), Newton leg-major
   (`FL_hip, FL_thigh, FL_calf, …`) on the same asset. Feeding one backend's

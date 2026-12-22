@@ -26,6 +26,7 @@ jobs:
           scripts/config_validator.py
           scripts/run_benchmark.py
           scripts/analyze_matched.py
+          scripts/check_foot_contacts.py
           scripts/divergence.py
           scripts/resolve_configs.py
           scripts/rollout_cfg.py

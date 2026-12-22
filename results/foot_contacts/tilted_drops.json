@@ -1,0 +1,54 @@
+{
+  "physx": {
+    "passed": true,
+    "problems": [],
+    "mass_kg": 15.01900016865693,
+    "weight_n": 147.3363916545245,
+    "support_n": 146.73370361328125,
+    "support_over_weight": 0.9959094420972624,
+    "standing_n": {
+      "FL_foot": 39.75865173339844,
+      "FR_foot": 39.78919982910156,
+      "RL_foot": 33.63578414916992,
+      "RR_foot": 33.550052642822266
+    },
+    "airborne_foot_samples": 110,
+    "loaded_foot_samples": 1836,
+    "violations_recorded_order": 0,
+    "violations_closest_other_order": {
+      "order": [
+        "FR_foot",
+        "FL_foot",
+        "RL_foot",
+        "RR_foot"
+      ],
+      "samples": 8
+    }
+  },
+  "newton": {
+    "passed": true,
+    "problems": [],
+    "mass_kg": 15.018999691819772,
+    "weight_n": 147.33638697675198,
+    "support_n": 147.77476501464844,
+    "support_over_weight": 1.0029753548793459,
+    "standing_n": {
+      "FL_foot": 41.398887634277344,
+      "FR_foot": 41.399044036865234,
+      "RL_foot": 32.4884147644043,
+      "RR_foot": 32.488433837890625
+    },
+    "airborne_foot_samples": 110,
+    "loaded_foot_samples": 1856,
+    "violations_recorded_order": 0,
+    "violations_closest_other_order": {
+      "order": [
+        "FL_foot",
+        "FR_foot",
+        "RR_foot",
+        "RL_foot"
+      ],
+      "samples": 6
+    }
+  }
+}

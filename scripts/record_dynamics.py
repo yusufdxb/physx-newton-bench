@@ -43,6 +43,8 @@ p.add_argument("--tape", required=True)
 p.add_argument("--horizon", type=int, default=300)
 p.add_argument("--perturb-rad", type=float, default=0.0, help="uniform initial joint offset, for divergence.py")
 p.add_argument("--perturb-seed", type=int, default=0)
+p.add_argument("--tilt-deg", type=float, nargs=2, default=(0.0, 0.0), metavar=("ROLL", "PITCH"),
+               help="initial attitude, for check_foot_contacts.py")
 add_launcher_args(p)
 a, h = p.parse_known_args()
 sys.argv = [sys.argv[0]] + h
@@ -101,6 +103,11 @@ def main():
             root_pose = to_t(d.default_root_pose, dev).clone()    # (1,7) pos+quat
         except Exception:
             root_pose = to_t(d.default_root_state, dev)[:, :7].clone()
+        if any(a.tilt_deg):
+            import isaaclab.utils.math as math_utils
+            roll, pitch = (torch.tensor([np.radians(v)], dtype=root_pose.dtype, device=dev) for v in a.tilt_deg)
+            tilt = math_utils.quat_from_euler_xyz(roll, pitch, torch.zeros_like(roll))
+            root_pose[:, 3:7] = math_utils.quat_mul(tilt, root_pose[:, 3:7])
         robot.write_root_pose_to_sim(root_pose)
         robot.write_root_velocity_to_sim(torch.zeros((1, 6), device=dev))
         robot.write_data_to_sim()
@@ -139,10 +146,12 @@ def main():
         # state remap env->canonical: canon[:,c] = env[:, joint_names.index(CANON[c])]
         inv_perm = [jn.index(cj) for cj in CANON_JOINTS]
 
-        rec = {k: [] for k in ["root_pos", "root_quat", "joint_pos", "joint_vel", "foot_force"]}
+        rec = {k: [] for k in ["root_pos", "root_quat", "joint_pos", "joint_vel", "foot_force", "foot_height"]}
         cs = env.unwrapped.scene["contact_forces"]
         # the sensor orders bodies differently from the articulation, so ask the sensor
         foot_idx_canon = list(cs.find_sensors(FOOT_CANON, preserve_order=True)[0])
+        # heights come from the articulation, whose body names are independent of the sensor's
+        foot_body_canon = list(robot.find_bodies(FOOT_CANON, preserve_order=True)[0])
         for ti in range(H):
             # record state BEFORE applying action (t = ti), remapped to canonical order
             rec["root_pos"].append(to_np(d.root_pos_w)[0].copy())
@@ -152,6 +161,7 @@ def main():
             nf = to_np(cs.data.net_forces_w)[0]  # (bodies,3)
             ff = np.linalg.norm(nf[foot_idx_canon], axis=-1)   # canonical foot order
             rec["foot_force"].append(ff.copy())
+            rec["foot_height"].append(to_np(d.body_pos_w)[0][foot_body_canon, 2].copy())
             act = torch.from_numpy(env_tape[ti:ti + 1]).to(dev)
             with torch.inference_mode():
                 env.step(act)

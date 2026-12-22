@@ -421,3 +421,58 @@ def test_the_reading_sits_next_to_the_result_in_the_summary(stub):
     lines = (out / "summary.md").read_text().splitlines()
     at = next(i for i, line in enumerate(lines) if line.startswith("PhysX - Newton final reward"))
     assert lines[at + 1] == reading
+
+
+# Known answer for the registered reward result, computed independently of analyze_matched.
+# Final rewards per seed; the outliers make mean, IQM and difference of IQMs all differ.
+PHYSX_FINAL = [31, 18, 22, 25, 19, 27, 21, 24, 90, 23]
+NEWTON_FINAL = [20, 21, 15, 16, 22, 14, 19, 17, 18, -40]
+# differences: 11 -3 7 9 -3 13 2 7 72 63; the middle six sorted are 2 7 7 9 11 13
+IQM_OF_DIFFERENCES = 49 / 6  # mean would be 17.8, IQM(PhysX) - IQM(Newton) 37/6
+INTERVAL = [2.0, 107 / 3]  # 95% percentile bootstrap over seeds, 10000 resamples, rng seed 0
+
+
+def set_rewards(results_csv, finals):
+    lines = results_csv.read_text().splitlines()
+    out = [lines[0]]
+    for line in lines[1:]:
+        backend, seed, name, iteration, _, wall, fps = line.split(",")
+        # earlier iterations hold nonsense, so that only the last one can give the answer
+        reward = finals[backend][int(seed)] if iteration == "19" else 1000 + int(iteration)
+        out.append(",".join([backend, seed, name, iteration, str(reward), wall, fps]))
+    results_csv.write_text("\n".join(out) + "\n")
+
+
+def test_the_registered_reward_result_has_a_known_answer(stub):
+    out = stub(extra=["--seeds", *map(str, range(10))])[2]
+    set_rewards(out / "results.csv", {"physx": PHYSX_FINAL, "newton": NEWTON_FINAL})
+    assert analyze_matched.main(["--run-dir", str(out)]) == 0
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["arms"]["physx"]["final_reward"]["per_seed"] == PHYSX_FINAL
+    assert summary["arms"]["newton"]["final_reward"]["per_seed"] == NEWTON_FINAL
+    result = summary["physx_minus_newton_final_reward"]
+    assert result["iqm"] == pytest.approx(IQM_OF_DIFFERENCES)
+    assert result["ci95"] == pytest.approx(INTERVAL)
+    text = (out / "summary.md").read_text()
+    assert "PhysX - Newton final reward (IQM of paired seeds): 8.17 [2.00, 35.67]" in text
+
+
+def test_analysis_refuses_to_pool_seeds_that_differ_from_the_planned_config(stub):
+    out = stub()[2]
+    (out / "summary.json").unlink()
+    path = out / "parity_before_launch.json"
+    before = json.loads(path.read_text())
+    before[1]["seed_normalized_sha256"]["physx"] = "0" * 64  # the dumped configs still pass the gate
+    path.write_text(json.dumps(before))
+    assert analyze_matched.main(["--run-dir", str(out)]) == 2
+    assert not (out / "summary.json").exists()
+
+
+def test_readme_describes_what_the_summary_prints():
+    readme = " ".join((analyze_matched.Path(__file__).parents[1] / "README.md").read_text().split())
+    null = analyze_matched.resolution(0.5, [-1.0, 2.0], null=0.0, detectable=4.0)
+    small = analyze_matched.resolution(2.0, [0.5, 3.5], null=0.0, detectable=4.0)
+    assert "Not resolved" in null and "Not resolved" not in small
+    for phrase in ("Not resolved by this experiment", "so read it with caution"):
+        assert phrase in readme and (phrase in null or phrase in small)
+    assert "a difference below what 10 runs per engine can detect, does not show" not in readme

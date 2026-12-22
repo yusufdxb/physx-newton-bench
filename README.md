@@ -133,9 +133,11 @@ stopped sweeps had already been seen, and the estimator was left unchanged.
 > reproduce per seed (exploratory, not a property of the engine). Intervals include
 > run-to-run variation. Differences under about 4 may be missed. All attempts are listed.
 
-An interval that includes zero, or a difference below what 10 runs per engine can detect,
-does not show equivalence. `summary.md` says so next to each result, as `Not resolved by
-this experiment`. The registered design is unchanged: 10 runs per engine, same estimator.
+No result here shows equivalence. Next to each result `summary.md` prints what it shows: an
+interval that includes zero (1 for the throughput ratio) reads `Not resolved by this
+experiment`, and an interval that excludes zero around a reward difference below about 4
+reads that the difference is below what 10 runs reliably detect, `so read it with caution`.
+The rollout analysis likewise marks `within_baseline` as not equivalence. The registered design is unchanged: 10 runs per engine, same estimator.
 
 `scripts/power_check.py` (result in `results/power/power_check.json`, a simulation with
 the July between-seed spreads): with 10 runs per engine the 95% interval covers the true
@@ -246,6 +248,10 @@ ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
   uv run python scripts/live_check.py
 ```
 
+`--yield-command CMD` is polled during every step. On a yield, or SIGINT, SIGTERM or
+SIGHUP to the check, the current step is stopped. On every way out it confirms that nothing
+of its own is left on the GPU.
+
 | step | expected harness exit |
 |---|---|
 | 1 low disk (minimum raised) | 4, nothing launched |
@@ -255,7 +261,8 @@ ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
 | 5 once more | 0, nothing launched |
 
 The script exits 0 only if every check passes (1 if one fails, 3 if it cannot start, for
-example because the GPU is in use). It uses seed 0, 256 envs and 100 iterations, writes to
+example because the GPU is in use, 4 if it yielded or was signalled and the GPU is free, 5
+if release could not be confirmed). It uses seed 0, 256 envs and 100 iterations, writes to
 a new directory under `results/live_check/`, and logs under `livecheck_*` in Isaac Lab. The
 real sweep cannot pick these up: it uses another directory, and a resume refuses another
 seed list or iteration count. Roughly 10 minutes (an estimate, not measured). Its numbers

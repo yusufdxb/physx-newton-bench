@@ -68,3 +68,11 @@ def test_excess_reports_known_growth_rates():
     result = excess(a, b, [linear(1.001, 1.2)], [linear(2.001, 1.2)], dt=1.0)
     assert result["cross_growth_per_s"] == pytest.approx(np.log(1.2), rel=1e-6)
     assert result["baseline_growth_per_s_median"] == pytest.approx(np.log(1.2), rel=1e-6)
+
+
+def test_within_baseline_says_it_is_not_equivalence():
+    rng = np.random.default_rng(1)
+    same = excess(logistic(0.3), logistic(0.3 + 1e-7), ensemble(0.3, rng), ensemble(0.3 + 1e-7, rng))
+    assert same["status"] == "within_baseline" and same["note"].startswith("Not equivalence")
+    other = excess(logistic(0.3), logistic(0.3, r=3.9), ensemble(0.3, rng), ensemble(0.3, rng, r=3.9))
+    assert "note" not in other

@@ -58,7 +58,9 @@ def start_time(pid: int) -> int | None:
     return int(fields[19]) if fields else None
 
 
-def run_pids(pgid: int, tag: str | None = None, leader_start: int | None = None) -> set[int]:
+def run_pids(
+    pgid: int, tag: str | None = None, leader_start: int | None = None, *, tag_name: str = RUN_TAG
+) -> set[int]:
     """Live processes of one run: its process group, its tag, and their descendants.
 
     The tag and the parent links find children that started a session of their own.
@@ -72,7 +74,7 @@ def run_pids(pgid: int, tag: str | None = None, leader_start: int | None = None)
     reused = leader_start is not None and start_time(pgid) not in (None, leader_start)
     found = set() if reused else {pid for pid, (_, group) in table.items() if group == pgid}
     if tag:
-        marker = f"{RUN_TAG}={tag}".encode()
+        marker = f"{tag_name}={tag}".encode()
         for pid in table.keys() - found:
             try:
                 if marker in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):

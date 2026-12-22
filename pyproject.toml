@@ -42,6 +42,7 @@ known-first-party = [
     "harness",
     "machine_load",
     "power_check",
+    "report_matched_sweep",
     "policy_order",
     "run_benchmark",
 ]

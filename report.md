@@ -134,8 +134,8 @@ backend-independent. Quote whichever matches your workload; both are real.
   61 s training window, Newton's IQM reward is ahead: cheaper iterations
   compound.
 - **Vs iteration** (second figure): the curves track each other for ~90
-  iterations, then diverge; PhysX converges to a clearly higher reward on this
-  asset (non-overlapping CIs at iteration 300).
+  iterations, then diverge; PhysX reaches a clearly higher reward on this
+  asset by iteration 300 (non-overlapping CIs there). These July arms were not matched.
 - Interpretation: the curves compare the two committed arms. Section 4 shows the
   two backends can integrate different dynamics (one open-loop action tape), and the arms also differ in their
   event configuration (see Limitations). An asymptotic-quality comparison is on
@@ -201,13 +201,16 @@ Cross-backend and sim-to-real transfer require re-validation.
 
 ## Matched-config gate (added after the runs above)
 
-`scripts/run_benchmark.py` refuses to train an unmatched PhysX/Newton pair; see the
-README. It has been exercised on configs resolved on CPU only. No matched training or
-timing run exists yet, and nothing in sections 1 to 4 was produced with it.
+`scripts/run_benchmark.py` refuses to train an unmatched PhysX/Newton pair. The matched
+10-seed sweep ran to completion on 2026-12-22. Its result, its limits, the exploratory
+checkpoint evaluation and the contact observations are in the README under
+"Matched result" (files in `results/matched_sweep/`). Nothing in sections 1 to 4 was
+produced with the gate: those numbers come from unmatched July runs. No matched
+throughput has been measured.
 
 ## Roadmap
 
-- Run the matched rerun and perturbed rollouts (`scripts/run_matched.sh`, protocol in the README).
+- Run the idle throughput repeat; a claim about final performance needs a longer matched run.
 - Add per-backend tuning, including tuned memory buffers, to the comparison.
 - Evaluate transfer of trained policies across backends.
 

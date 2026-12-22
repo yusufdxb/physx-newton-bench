@@ -36,6 +36,10 @@ jobs:
           scripts/compare_repeats.py
           scripts/power_check.py
           scripts/live_check.py
+          scripts/run_eval.py
+          scripts/evaluate_sweep.py
+          scripts/policy_order.py
+          scripts/report_matched_sweep.py
           tests/
       - run: uv run pytest -v
       - name: Parity gate passes the resolved matched configs

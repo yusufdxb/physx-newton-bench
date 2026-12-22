@@ -1,0 +1,57 @@
+{
+  "attempts": 20,
+  "newton_nefc_overflow": {
+    "njmax_configured": 65,
+    "njmax_in_effect": 68,
+    "runs": {
+      "newton_s2": {
+        "rows_needed_max": 72,
+        "warnings": 7
+      },
+      "newton_s6": {
+        "rows_needed_max": 80,
+        "warnings": 15
+      },
+      "newton_s9": {
+        "rows_needed_max": 72,
+        "warnings": 2
+      }
+    }
+  },
+  "record": {
+    "bench_commit": "162da06ee2dc7b8573d2472eb5a1d96b0e45496c",
+    "code_sha256": "d7d589fbea4a47aa79ccc807ee634f498e0f253292e9112c50ba097e44cb8700",
+    "hardware": "single consumer NVIDIA GPU",
+    "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+    "isaaclab_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "max_iterations": 300,
+    "num_envs": 2048,
+    "preset": "matched_without_dr",
+    "preset_sha256": "8e6fec577cb7afd47554e21206defe8c2b5566928f0d07f2cf8418b0f2cebb1d",
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "versions": {
+      "isaaclab": "4.5.22",
+      "isaaclab_newton": "0.5.9",
+      "isaaclab_physx": "0.5.11",
+      "mujoco-warp": "3.5.0.2",
+      "newton": "1.0.0",
+      "rsl-rl-lib": "5.0.1",
+      "torch": "2.10.0+cu128",
+      "warp-lang": "1.12.0"
+    }
+  },
+  "runs_finished": 20,
+  "seed_pairs_matched_after_run": 10,
+  "throughput": "not reported: machine busy"
+}

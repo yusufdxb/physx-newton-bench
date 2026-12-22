@@ -1,0 +1,70 @@
+{
+  "divergence": {
+    "joint_pos": {
+      "baseline_max": 0.041848287615918335,
+      "cross_max": 1.1422630879218199,
+      "first_excess_step": 12,
+      "fraction_of_steps_over": 0.96,
+      "n_perturbed": [
+        8,
+        8
+      ],
+      "status": "exceeds_baseline"
+    },
+    "joint_vel": {
+      "baseline_max": 2.1623336273161637,
+      "cross_max": 8.798817752093615,
+      "first_excess_step": 15,
+      "fraction_of_steps_over": 0.81,
+      "n_perturbed": [
+        8,
+        8
+      ],
+      "status": "exceeds_baseline"
+    },
+    "root_pos": {
+      "baseline_max": 0.007544175497008255,
+      "cross_max": 0.40651152867362744,
+      "first_excess_step": 7,
+      "fraction_of_steps_over": 0.9633333333333334,
+      "n_perturbed": [
+        8,
+        8
+      ],
+      "status": "exceeds_baseline"
+    }
+  },
+  "note": "Observations from one action tape on one robot. Not a cause of the reward gap.",
+  "standing": {
+    "newton": {
+      "first_step_all_feet_over_1N": 7,
+      "hip_drift_rad_at_step_49": [
+        0.11312267929315567,
+        0.1131175085902214,
+        0.13049009442329407,
+        0.13048091530799866
+      ],
+      "mean_foot_force_n_steps_20_to_49": [
+        31.227079391479492,
+        31.22654151916504,
+        35.87821578979492,
+        35.878902435302734
+      ]
+    },
+    "physx": {
+      "first_step_all_feet_over_1N": 7,
+      "hip_drift_rad_at_step_49": [
+        0.002966165542602539,
+        0.0027869492769241333,
+        0.012590847909450531,
+        0.01229480654001236
+      ],
+      "mean_foot_force_n_steps_20_to_49": [
+        27.60182762145996,
+        27.620088577270508,
+        40.068172454833984,
+        40.062767028808594
+      ]
+    }
+  }
+}

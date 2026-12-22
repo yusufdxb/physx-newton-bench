@@ -2,18 +2,119 @@
 
 Comparison of the **PhysX** and **Newton (MuJoCo-Warp)** physics backends in
 **Isaac Lab 3.0**, on the stock `Isaac-Velocity-Flat-Unitree-Go2-v0` RL locomotion
-task, on a single consumer Blackwell-architecture NVIDIA GPU. With stock configs,
-Newton steps about 2x faster than PhysX (1.93x at 2048 envs) and has 1.64x
-higher end-to-end training throughput. The reward comparison covers the committed run, where the
-PhysX arm includes startup material and base-mass randomization that the Newton
-arm lacks (see [Limitations](#limitations)).
+task, on a single consumer Blackwell-architecture NVIDIA GPU. The matched comparison of
+training reward comes first. The throughput, memory and dynamics measurements further down
+are from July 2026 runs on stock configs, which were **not matched**.
+
+## Matched result
+
+In this Go2 flat-ground task with matched configurations, PhysX training reached higher
+training reward than Newton at 300 iterations (IQM difference 8.5, 95% interval 3.8 to
+11.2, 10 seeds), almost entirely from linear-velocity tracking.
+
+Read it with these:
+
+- rewards are still rising at 300 iterations (mean gain from iteration 249 to 299: PhysX
+  +4.6, Newton +3.7), so this says nothing about final performance, which would need a
+  longer training run (a new experiment);
+- it is training reward, collected with exploration noise, not policy quality;
+- solver settings and contact handling differ between the engines, so no cause is shown;
+- two of the ten seeds (4 and 6) favour Newton;
+- PhysX seeds 0 and 1 were already known from the stopped sweeps; without seeds 0 and 1
+  the difference is 8.61 [1.96, 12.29];
+- simulation only; throughput is not reported because the machine was busy.
+
+| training reward at iteration 299 | PhysX | Newton |
+|---|---|---|
+| IQM over 10 seeds [95% CI] | 26.2 [24.4, 27.8] | 17.6 [15.7, 21.5] |
+
+![training curves](results/matched_sweep/training_curves.png)
+
+The curves overlap at iteration 100 (gap -0.07 [-0.28, 0.31]) and separate afterwards:
+1.4 at 150, 3.4 at 200, 7.3 at 250 (IQM of paired seeds).
+
+**Per reward term** (mean over seeds at iteration 299, in units of episode return):
+
+| term | PhysX | Newton | PhysX - Newton |
+|---|---:|---:|---:|
+| track_lin_vel_xy_exp | 26.24 | 18.74 | +7.50 |
+| track_ang_vel_z_exp | 11.28 | 11.51 | -0.23 |
+| dof_acc_l2 | -3.19 | -4.06 | +0.88 |
+| dof_torques_l2 | -2.15 | -1.61 | -0.54 |
+| feet_air_time | -0.24 | -0.30 | +0.06 |
+| action_rate_l2, ang_vel_xy_l2 | -4.65 | -4.42 | -0.23 |
+| flat_orientation_l2, lin_vel_z_l2, dof_pos_limits | -1.19 | -1.21 | +0.01 |
+
+The mean gap is 7.49. Episode length (988 and 996 steps) and terminations (97.7% and
+98.1% time out) are nearly equal.
+
+### Exploratory: the final policies without exploration noise
+
+Protocol fixed in [`configs/eval_protocol.yaml`](configs/eval_protocol.yaml) and committed
+before any checkpoint was evaluated: mean action, the first episode of each of 256 envs,
+one evaluation seed, the registered estimator. It does not change the result above.
+
+| episode return, IQM [95% CI] | evaluated on PhysX | evaluated on Newton |
+|---|---|---|
+| PhysX-trained | **33.7** [32.1, 35.1] | 31.7 [30.8, 32.9] |
+| Newton-trained | 20.3 [18.2, 22.7] | **22.1** [19.3, 26.9] |
+
+| PhysX-trained minus Newton-trained | IQM difference [95% CI] | seeds favouring Newton |
+|---|---|---|
+| each on its own engine (primary) | 12.1 [6.5, 14.5] | 1 of 10 |
+| both on PhysX | 13.2 [10.2, 16.0] | 0 of 10 |
+| both on Newton | 10.3 [5.0, 12.5] | 2 of 10 |
+
+So in this evaluation the gap also appears without exploration noise, on either engine.
+Averaged over the 10 checkpoints of a cell, 2.1% to 6.6% of episodes end in a fall; single
+checkpoints reach 17.6% (a Newton-trained policy evaluated on PhysX). July's smaller
+cross-evaluation had Newton ahead (29.9 and 28.3, three policies per engine); it used
+unmatched training and kept the first 64 episodes to finish, so the two are not comparable.
+
+### Contact observations (not a cause)
+
+From the open-loop rollouts (one action tape, one robot, `results/matched_sweep/contact.json`):
+
+- standing with zero action, the hip joints drift by 0.11 to 0.13 rad on Newton and by
+  0.003 to 0.013 rad on PhysX (step 49);
+- all four feet are loaded from step 7 on both engines; after that the cross-engine gap is
+  more than 10 times the same-engine spread for 96% of steps (base position, joint
+  position) and 81% (joint velocity).
+
+**Newton constraint overflow.** Seeds 2, 6 and 9 logged 24 `nefc overflow` warnings (7, 15
+and 2), asking for up to 80 constraint rows. The row limit `njmax` is configured 65, 68 in
+effect: the Newton solver raises it at startup, as all 10 Newton logs say. In MuJoCo-Warp the
+rows beyond the limit are not written, so that environment is solved without them for that
+step. That is rare among about 59 million environment solver steps per run; its effect was
+not tested.
+
+### Regenerating the numbers
+
+Compact results are in `results/matched_sweep/`. The raw logs, event files and checkpoints
+are not published. `uv run pytest tests/test_matched_results.py` recomputes the reward
+result from `training_curves.csv` and the evaluation comparisons from its per-seed values.
+With the raw data:
+
+```bash
+ISAACLAB_PATH=... ISAACLAB_PYTHON=... uv run python scripts/run_eval.py \
+  --sweep results/matched_run --out-dir results/eval_run
+ISAACLAB_PATH=... uv run --with tensorboard python scripts/report_matched_sweep.py \
+  --sweep results/matched_run --eval results/eval_run --out-dir results/matched_sweep
+```
+
+## July 2026 runs: stock configs, NOT matched
+
+**Nothing in this section is the matched result above.** In these runs only the PhysX arm
+had startup material and base-mass randomization (see [Limitations](#limitations)). With
+stock configs, Newton stepped about 2x faster than PhysX (1.93x at 2048 envs) and had 1.64x
+higher end-to-end training throughput.
 
 Three things are measured:
 
 1. **Compute**: pure-step throughput scaling over `num_envs` (10 timed repeats per
    point), end-to-end RL training throughput, and per-process VRAM (n=10 training
    seeds per backend).
-2. **Learning**: reward curves from the committed run, reported as IQM over 10
+2. **Learning**: reward curves from the July run, reported as IQM over 10
    seeds with 95% bootstrap CIs, for the two arms as configured.
 3. **Dynamics equivalence**: an open-loop probe. In two repeats per backend of this
    one-environment rollout on one GPU, each backend reproduced itself exactly (exploratory,
@@ -21,16 +122,16 @@ Three things are measured:
    and documenting two migration footguns (joint-ordering mismatch, joint-drive
    gain representation).
 
-## Headline measurements (stock configs, committed run)
+### July headline measurements (stock configs, NOT matched)
 
-| | PhysX | Newton | ratio |
+| July 2026, unmatched | PhysX (with startup DR) | Newton (no startup DR) | ratio |
 |---|---|---|---|
 | Pure-step throughput @2048 envs (env-steps/s) | 247,140 ± 14,538 | 477,471 ± 49,831 | **1.93x** |
 | Pure-step throughput @4096 envs (env-steps/s) | 371,229 ± 18,567 | 732,796 ± 62,073 | **1.97x** |
 | End-to-end training fps, IQM over 10 seeds | 147,155 | 241,070 | **1.64x** |
 | Training wall-clock, mean of 10 runs (s) | 115.7 | 79.3 | **1.46x** |
 | Per-process VRAM, training peak, stock configs, reflecting stock buffer sizing (MiB) | 3247 | 617 | **5.3x** |
-| Final reward @300 iters, IQM [95% CI], arms as configured (mean±std: 29.8±2.7 / 19.6±3.5) | 30.4 [28.7, 31.1] | 19.5 [16.8, 22.4] | - |
+| July final reward @300 iters (unmatched, not the matched result), IQM [95% CI] (mean±std: 29.8±2.7 / 19.6±3.5) | 30.4 [28.7, 31.1] | 19.5 [16.8, 22.4] | - |
 
 ![scaling](results/strengthen/fig_scaling.png)
 
@@ -39,10 +140,10 @@ Three things are measured:
 - The pure-stepping speedup (~2x) is larger than the end-to-end training speedup
   (1.64x), because learning overhead is backend-independent. Use the number that
   matches your workload.
-- In the committed run, at equal wall-clock Newton is ahead, and at equal
-  iterations PhysX converges higher (see both learning-curve figures in
+- In the July run, at equal wall-clock Newton is ahead, and at equal
+  iterations PhysX is higher by iteration 300 (see both learning-curve figures in
   [report.md](report.md)). The reward gap describes the two arms as configured.
-  No backend-only value has been measured.
+  The matched comparison above is the one without that confound.
 - Newton's near-flat memory curve (304→566 MiB while quadrupling envs, vs
   2451→3553 MiB for PhysX) directly buys `num_envs` headroom on
   memory-constrained GPUs. The VRAM figures are stock-config footprints: the
@@ -90,11 +191,11 @@ uv run python scripts/config_validator.py --params-dir results/strengthen/params
 uv run python scripts/run_benchmark.py --plan                                        # print commands
 ```
 
-### Matched rerun (incomplete)
+### How the matched sweep is run
 
-The sweep was started twice on 2026-12-21 on a shared, loaded machine and stopped after 4
-and 2 of 20 runs. No summary was produced, and no throughput from those runs is reported.
-On Isaac Lab `a4a7602f` (with `tensorboard` in its environment):
+It ran to completion on 2026-12-22: 20 of 20 runs, one attempt each, every seed pair
+matched after the run. Two earlier sweeps on 2026-12-21 were stopped after 4 and 2 runs;
+they were not summarized. On Isaac Lab `a4a7602f` (with `tensorboard` in its environment):
 
 ```bash
 ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
@@ -238,10 +339,12 @@ ISAACLAB_PATH=/path/to/IsaacLab uv run --with tensorboard python scripts/compare
   --sweep idle=results/idle_s0_1 --sweep loaded=results/loaded_s0_1 --out-json repeats.json
 ```
 
-### Live check before the sweep (not run)
+### Live check before a sweep
 
-Interrupt, yield, resume, attempt log, low-disk stop and GPU release with the real
-simulator, on an otherwise idle GPU:
+It was run before the matched sweep. Its attempts and outcomes are in
+`results/matched_sweep/live_check.json`: a yield stop, a signal stop, and both runs
+finished. The check covers interrupt, yield, resume, attempt log, low-disk stop and
+GPU release with the real simulator, on an otherwise idle GPU:
 
 ```bash
 ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
@@ -299,7 +402,8 @@ describe these runs.
 
 ## Roadmap
 
-- Finish the matched rerun and the idle throughput repeat described above.
+- Run the idle throughput repeat described above.
+- A claim about final performance needs a longer matched training run (a new experiment).
 - Compare tuned-buffer memory footprints for both backends.
 - Add per-backend tuning and a transfer evaluation to the reward comparison.
 

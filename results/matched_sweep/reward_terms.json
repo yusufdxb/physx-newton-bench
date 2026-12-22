@@ -1,0 +1,67 @@
+{
+  "Episode_Reward/action_rate_l2": {
+    "newton": -2.0098647624254227,
+    "physx": -2.180683895945549,
+    "physx_minus_newton": -0.17081913352012634
+  },
+  "Episode_Reward/ang_vel_xy_l2": {
+    "newton": -2.4074898064136505,
+    "physx": -2.4680380672216415,
+    "physx_minus_newton": -0.06054826080799103
+  },
+  "Episode_Reward/dof_acc_l2": {
+    "newton": -4.063164383172989,
+    "physx": -3.1874350011348724,
+    "physx_minus_newton": 0.8757293820381165
+  },
+  "Episode_Reward/dof_pos_limits": {
+    "newton": 0.0,
+    "physx": 0.0,
+    "physx_minus_newton": 0.0
+  },
+  "Episode_Reward/dof_torques_l2": {
+    "newton": -1.6102293282747269,
+    "physx": -2.1523600816726685,
+    "physx_minus_newton": -0.5421307533979416
+  },
+  "Episode_Reward/feet_air_time": {
+    "newton": -0.2984924931079149,
+    "physx": -0.23601163178682327,
+    "physx_minus_newton": 0.06248086132109165
+  },
+  "Episode_Reward/flat_orientation_l2": {
+    "newton": -0.37008568830788136,
+    "physx": -0.35352386720478535,
+    "physx_minus_newton": 0.01656182110309601
+  },
+  "Episode_Reward/lin_vel_z_l2": {
+    "newton": -0.8345590010285378,
+    "physx": -0.8393746018409729,
+    "physx_minus_newton": -0.00481560081243515
+  },
+  "Episode_Reward/track_ang_vel_z_exp": {
+    "newton": 11.51037609577179,
+    "physx": 11.276295065879822,
+    "physx_minus_newton": -0.23408102989196777
+  },
+  "Episode_Reward/track_lin_vel_xy_exp": {
+    "newton": 18.736345767974854,
+    "physx": 26.23830223083496,
+    "physx_minus_newton": 7.501956462860107
+  },
+  "Episode_Termination/base_contact": {
+    "newton": 0.019399007316678762,
+    "physx": 0.023211670480668543,
+    "physx_minus_newton": 0.003812663163989781
+  },
+  "Episode_Termination/time_out": {
+    "newton": 0.9806010007858277,
+    "physx": 0.976788341999054,
+    "physx_minus_newton": -0.003812658786773726
+  },
+  "Train/mean_episode_length": {
+    "newton": 996.0890014648437,
+    "physx": 988.1850036621094,
+    "physx_minus_newton": -7.903997802734352
+  }
+}

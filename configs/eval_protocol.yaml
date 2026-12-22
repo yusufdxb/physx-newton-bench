@@ -1,0 +1,40 @@
+# Exploratory evaluation of the 20 final checkpoints of the registered matched sweep.
+# Fixed on 2026-12-22, after the registered training result was known and before any of
+# these checkpoints was evaluated. It does not change the registered result.
+
+task: Isaac-Velocity-Flat-Unitree-Go2-v0
+checkpoint: model_299.pt  # of each finished run in the sweep's manifest
+policy: mean action, no exploration noise, no observation corruption
+num_envs: 256
+episodes: the first episode of each env, one per env (256 per checkpoint and engine)
+episode_limit: 20 s (1000 steps)
+randomization: >-
+  startup mass, material and CoM randomization, external force and pushes off (as in
+  training); base pose and joint reset distributions as in the task
+commands: >-
+  the task's own generator (x and y velocity and yaw rate in [-1, 1], heading command,
+  resampled every 10 s, 2 percent standing)
+seed: 20260726  # set again before every checkpoint; commands can still differ after a fall
+engines:
+  own: each checkpoint on the engine that trained it (primary)
+  other: each checkpoint on the other engine, joints mapped to its training order (cross-check)
+
+metric:
+  primary: mean episode return per checkpoint, same reward terms and weights as training
+  secondary: [fall rate, episode length, return per reward term]
+estimator: >-
+  IQM over 10 seeds per engine; difference is the IQM of per-seed paired differences,
+  PhysX-trained minus Newton-trained, with a 95 percent percentile bootstrap over seeds
+  (10000 resamples, rng seed 0), as in the registered analysis
+
+reading_rules:
+  interval_includes_zero: >-
+    The training-reward gap is not shown to carry over to evaluation without exploration
+    noise. This is not equivalence.
+  interval_above_zero: PhysX-trained policies also score higher in this evaluation.
+  interval_below_zero: The order reverses in this evaluation.
+  cross_check: >-
+    A difference that holds on one evaluation engine only depends on the engine used to
+    evaluate. Neither engine is ground truth.
+
+budget_gpu_minutes: 45

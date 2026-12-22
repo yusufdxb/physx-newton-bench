@@ -25,10 +25,10 @@ import torch
 from rsl_rl.runners import OnPolicyRunner
 
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.managers import SceneEntityCfg
 from isaaclab_rl.rsl_rl import RslRlBaseRunnerCfg, RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg
 
 import isaaclab_tasks  # noqa: F401
+from policy_order import set_policy_joint_order
 from isaaclab_tasks.utils import add_launcher_args, launch_simulation
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
@@ -69,53 +69,6 @@ _DISABLED_EVENTS = (
     "add_base_mass",
     "base_com",
 )
-
-_POLICY_JOINT_ORDERS = {
-    "physx": [
-        "FL_hip_joint",
-        "FR_hip_joint",
-        "RL_hip_joint",
-        "RR_hip_joint",
-        "FL_thigh_joint",
-        "FR_thigh_joint",
-        "RL_thigh_joint",
-        "RR_thigh_joint",
-        "FL_calf_joint",
-        "FR_calf_joint",
-        "RL_calf_joint",
-        "RR_calf_joint",
-    ],
-    "newton": [
-        "FL_hip_joint",
-        "FL_thigh_joint",
-        "FL_calf_joint",
-        "FR_hip_joint",
-        "FR_thigh_joint",
-        "FR_calf_joint",
-        "RL_hip_joint",
-        "RL_thigh_joint",
-        "RL_calf_joint",
-        "RR_hip_joint",
-        "RR_thigh_joint",
-        "RR_calf_joint",
-    ],
-}
-
-
-def _set_policy_joint_order(env_cfg, order_name: str | None) -> list[str] | None:
-    if order_name is None:
-        return None
-    joint_names = _POLICY_JOINT_ORDERS[order_name]
-    action_cfg = env_cfg.actions.joint_pos
-    action_cfg.joint_names = joint_names
-    action_cfg.preserve_order = True
-    for term_name in ("joint_pos", "joint_vel"):
-        term_cfg = getattr(env_cfg.observations.policy, term_name)
-        asset_cfg = term_cfg.params.setdefault("asset_cfg", SceneEntityCfg("robot"))
-        asset_cfg.joint_names = joint_names
-        asset_cfg.preserve_order = True
-    return joint_names
-
 
 def _index_spec(value):
     if isinstance(value, slice):
@@ -258,7 +211,7 @@ def main(
         policy_obs_cfg = getattr(getattr(env_cfg, "observations", None), "policy", None)
         if policy_obs_cfg is not None and hasattr(policy_obs_cfg, "enable_corruption"):
             policy_obs_cfg.enable_corruption = False
-        policy_joint_names = _set_policy_joint_order(env_cfg, args_cli.policy_joint_order)
+        policy_joint_names = set_policy_joint_order(env_cfg, args_cli.policy_joint_order)
 
         env = gym.make(args_cli.task, cfg=env_cfg)
         if isinstance(env.unwrapped.cfg, DirectMARLEnvCfg):

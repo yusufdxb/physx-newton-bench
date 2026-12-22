@@ -60,3 +60,26 @@ def test_published_files_carry_no_paths_or_throughput():
             text = path.read_text()
             assert "/home/" not in text and "total_fps" not in text and "wall_s" not in text, path.name
     assert load("provenance.json")["throughput"] == "not reported: machine busy"
+
+
+def test_readme_states_the_row_limit_and_fall_rates_that_the_files_hold():
+    limit = load("provenance.json")["newton_nefc_overflow"]
+    assert f"configured {limit['njmax_configured']}, {limit['njmax_in_effect']} in effect" in README
+    assert all(run["rows_needed_max"] > limit["njmax_in_effect"] for run in limit["runs"].values())
+    groups = load("evaluation.json")["groups"].values()
+    means = [sum(g["fall_rate"]) / 10 for g in groups]
+    worst = max(max(g["fall_rate"]) for g in groups)
+    assert f"{min(means):.1%} to {max(means):.1%} of episodes" in README
+    assert f"checkpoints reach {worst:.1%}" in README
+
+
+def test_matched_result_comes_before_the_july_numbers():
+    text = (BENCH_DIR / "README.md").read_text()
+    july = text.index("## July 2026 runs: stock configs, NOT matched")
+    assert text.index("## Matched result") < july < text.index("247,140")
+    assert "477,471" not in text[:july] and "committed run" not in text
+
+
+def test_the_cited_live_check_record_is_committed():
+    outcomes = [a["outcome"] for a in load("live_check.json")["attempts"]]
+    assert outcomes == ["stopped: yield", "stopped: signal", "finished", "finished"]

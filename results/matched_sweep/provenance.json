@@ -1,7 +1,8 @@
 {
   "attempts": 20,
   "newton_nefc_overflow": {
-    "njmax": 65,
+    "njmax_configured": 65,
+    "njmax_in_effect": 68,
     "runs": {
       "newton_s2": {
         "rows_needed_max": 72,

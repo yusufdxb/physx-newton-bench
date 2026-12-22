@@ -15,12 +15,14 @@ import argparse
 import csv
 import json
 import os
+import re
 from pathlib import Path
 
 import numpy as np
 
 from analyze_matched import bootstrap, iqm, resolution
-from config_validator import BACKENDS
+from config_validator import BACKENDS, load_yaml
+from harness import AttemptLog
 
 SEEDS = range(10)
 KNOWN_BEFORE = (0, 1)  # PhysX seeds already seen in the stopped sweeps
@@ -178,6 +180,31 @@ def contact_observations(sweep: Path) -> dict:
     }
 
 
+def newton_row_limit(sweep: Path) -> dict:
+    """njmax as configured (resolved config) and as the Newton solver reported using it."""
+    configured = {
+        load_yaml(p)["sim"]["physics"]["solver_cfg"]["njmax"]
+        for p in (sweep / "training" / "params").glob("s*/env_newton.yaml")
+    }
+    if len(configured) != 1:
+        raise ValueError(f"Newton runs do not share one configured njmax: {configured}")
+    (configured,) = configured
+    in_effect = set()
+    for path in (sweep / "training" / "logs").glob("newton_*.log"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        changed = re.findall(r"njmax is changed from (\d+) to (\d+)", text)
+        in_effect.add(int(changed[-1][1]) if changed else configured)
+    if len(in_effect) != 1:
+        raise ValueError(f"Newton logs do not agree on the njmax in effect: {in_effect}")
+    return {"njmax_configured": configured, "njmax_in_effect": in_effect.pop()}
+
+
+def live_check_record(directory: Path) -> dict:
+    """Attempt numbers, runs and outcomes of a live_check.py run. Nothing else."""
+    attempts = AttemptLog(directory / "training").attempts()
+    return {"attempts": [{k: a[k] for k in ("attempt", "run", "outcome")} for a in attempts]}
+
+
 def plot(curves: dict, path: Path) -> None:
     import matplotlib
 
@@ -212,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sweep", type=Path, required=True)
     parser.add_argument("--eval", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--live-check", type=Path, help="directory of the live_check.py run before the sweep")
     args = parser.parse_args(argv)
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -226,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     write(out / "training.json", training(curves))
     write(out / "reward_terms.json", reward_terms(events))
     write(out / "contact.json", contact_observations(args.sweep))
+    if args.live_check:
+        write(out / "live_check.json", live_check_record(args.live_check))
     plot(curves, out / "training_curves.png")
 
     cells = {}
@@ -259,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             "attempts": len(outcomes),
             "seed_pairs_matched_after_run": sum(parity),
             "throughput": "not reported: machine busy",
-            "newton_nefc_overflow": {"njmax": 65, "runs": overflow},
+            "newton_nefc_overflow": {**newton_row_limit(args.sweep), "runs": overflow},
         },
     )
     print(f"wrote {out}")

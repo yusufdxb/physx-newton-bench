@@ -5,18 +5,25 @@ All numbers it produces are synthetic.
 """
 
 import json
+import os
+import shutil
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import RESOLVED
 
 import analyze_matched
+import harness
+import machine_load
 import run_benchmark
 
 STUB = r"""#!{python}
 import csv, json, os, sys
 from pathlib import Path
+
+import subprocess, time
 
 script, args = sys.argv[1], sys.argv[2:]
 if script == "-c":
@@ -45,19 +52,48 @@ if script.endswith("resolve_configs.py"):
     write_params(Path(option("--out")), mode == "bad_resolve")
 elif script.endswith("train.py"):
     Path(os.environ["STUB_TRAINED"]).open("a").write(option("--run_name") + "\n")
-    run = Path("logs/rsl_rl", option("--experiment_name"), "now_" + option("--run_name")).resolve()
+    root = Path("logs/rsl_rl", option("--experiment_name"))
+    # like train.py, every attempt gets its own directory
+    attempt = len(list(root.glob("*"))) if root.exists() else 0
+    run = (root / f"t{{attempt:03d}}_{{option('--run_name')}}").resolve()
     write_params(run / "params", mode == "drift")
-    sys.exit(1 if mode == "crash" else 0)
+    target = os.environ.get("STUB_TARGET") == option("--run_name")
+    if target and mode == "short":
+        (run / "iterations").write_text("7")
+    if target and mode == "hang":
+        # a simulator with a worker process of its own
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        Path(os.environ["STUB_TRAINED"] + ".pids").write_text(f"{{os.getpid()}} {{child.pid}}")
+        time.sleep(600)
+    sys.exit(1 if target and mode == "crash" else 0)
 else:  # parse_events.py
     with open(args[0]) as manifest, open(args[1], "w", newline="") as out:
         writer = csv.writer(out)
         writer.writerow(["backend", "seed", "run_name", "iteration", "mean_reward", "train_wall_s", "total_fps"])
         for row in csv.DictReader(manifest):
-            for i in range(20):
+            log = Path(os.path.expandvars(row["log_dir"]))
+            short = log / "iterations"
+            for i in range(int(short.read_text()) if short.exists() else 20):
                 # warmup iterations are absurdly slow: they must not reach the summary
                 fps = 1 if i < 10 else (100 if row["backend"] == "physx" else 200) + int(row["seed"])
                 writer.writerow([row["backend"], row["seed"], row["run_name"], i, i, i, fps])
 """
+
+
+class FakeSampler:
+    """Synthetic load samples; MACHINE['state'] picks what the next run sees."""
+
+    def __init__(self, pgid):
+        busy = MACHINE["state"] == "busy"
+        sample = {"other_cpu_share": 0.6 if busy else 0.02, "load1": 30.0 if busy else 2.0,
+                  "other_gpu_processes": 0}  # fmt: skip
+        self.samples = [sample] * 8
+
+    def sample(self):
+        pass
+
+
+MACHINE = {"state": "idle"}
 
 
 @pytest.fixture
@@ -70,15 +106,24 @@ def stub(tmp_path, monkeypatch):
     monkeypatch.setenv("ISAACLAB_PYTHON", str(python))
     monkeypatch.setenv("STUB_TRAINED", str(tmp_path / "trained"))
     monkeypatch.setattr(run_benchmark, "other_gpu_processes", list)
+    monkeypatch.setattr(machine_load, "Sampler", FakeSampler)
+    monkeypatch.setattr(machine_load, "SAMPLE_S", 0.01)
+    monkeypatch.setattr(harness, "YIELD_POLL_S", 0.05)
+    monkeypatch.setattr(harness, "STOP_GRACE_S", 5.0)
+    MACHINE["state"] = "idle"
 
-    def run(mode="", extra=()):
+    def run(mode="", extra=(), target="newton_s1"):
         monkeypatch.setenv("STUB_MODE", mode)
+        monkeypatch.setenv("STUB_TARGET", target)
         args = ["--out-dir", str(tmp_path / "out"), "--seeds", "0", "1", "2", "--max-iterations", "20"]
         code = run_benchmark.main([*args, *extra])
         trained = tmp_path / "trained"
         return code, trained.read_text().split() if trained.exists() else [], tmp_path / "out"
 
     return run
+
+
+SCHEDULE = ["physx_s0", "newton_s0", "newton_s1", "physx_s1", "physx_s2", "newton_s2"]
 
 
 def test_unmatched_configs_are_refused_before_any_training(stub):
@@ -96,14 +141,14 @@ def test_resolve_only_trains_nothing(stub):
 
 
 def test_drift_in_a_dumped_config_stops_the_sweep(stub):
-    code, trained, out = stub("drift")
+    code, trained, out = stub("drift", target="none")
     assert code == 2
     assert trained == ["physx_s0", "newton_s0"]
     assert not (out / "summary.json").exists()
 
 
 def test_failed_run_stops_the_sweep(stub):
-    code, trained, _ = stub("crash")
+    code, trained, _ = stub("crash", target="physx_s0")
     assert code == 1
     assert trained == ["physx_s0"]
 
@@ -127,10 +172,117 @@ def test_matched_sweep_alternates_arms_and_excludes_warmup(stub, preset):
     assert not (out / "summary.json").exists()
 
 
-def test_stale_output_directory_is_refused(stub):
-    stub()
-    code, _, _ = stub()
-    assert code == 3
+def test_non_empty_directory_without_a_record_is_refused(stub, tmp_path):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "summary.json").write_text("{}")
+    code, trained, _ = stub()
+    assert code == 3 and trained == []
+
+
+def test_resume_after_a_failed_run_repeats_only_the_unfinished_ones(stub):
+    code, first, _ = stub("crash")
+    assert code == 1 and first == SCHEDULE[:3]
+    code, trained, out = stub()
+    assert code == 0
+    assert trained[len(first) :] == SCHEDULE[2:]  # same schedule, finished runs skipped
+    assert json.loads((out / "summary.json").read_text())["n_seeds"] == 3
+
+
+@pytest.mark.parametrize("damage", ["short", "config", "log", "exit_code", "load"])
+def test_a_run_that_does_not_check_out_is_repeated(stub, damage):
+    code, first, out = stub("short" if damage == "short" else "crash", target="newton_s0")
+    if damage == "short":
+        assert code == 1  # the analysis refuses the incomplete run
+    else:
+        code, first, out = stub("crash", target="newton_s1")
+        row = next(r for r in (out / "manifest.csv").read_text().splitlines() if r.startswith("newton,0,"))
+        log = Path(row.rsplit(",", 1)[1].replace("$ISAACLAB_PATH", str(out.parent / "isaaclab")))
+        if damage == "config":
+            env = log / "params" / "env.yaml"
+            env.write_text(env.read_text().replace("stiffness: 25.0", "stiffness: 40.0"))
+        elif damage == "log":
+            shutil.rmtree(log)
+        elif damage == "exit_code":
+            text = (out / "manifest.csv").read_text().replace(row, row.replace(",0,", ",0,").replace(
+                "newton_s0,0,", "newton_s0,-9,"))  # fmt: skip
+            (out / "manifest.csv").write_text(text)
+        else:
+            (out / "load" / "newton_s0.json").unlink()
+    before = len(first)
+    code, trained, _ = stub()
+    assert code == 0
+    again = trained[before:]
+    assert "newton_s0" in again and "physx_s0" not in again
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("bench_commit", "other"), ("isaaclab_commit", "other"), ("preset_sha256", "other"), ("seeds", [0])],
+)
+def test_resume_refuses_a_different_sweep(stub, key, value, capsys):
+    stub("crash")
+    code, first, out = stub("crash")
+    record = json.loads((out / "run_record.json").read_text())
+    (out / "run_record.json").write_text(json.dumps({**record, key: value}))
+    code, trained, _ = stub()
+    assert code == 3 and trained == first
+    assert key in capsys.readouterr().err
+
+
+def test_yield_stops_the_whole_process_group_and_resumes(stub, tmp_path):
+    flag = tmp_path / "trained.pids"
+    code, first, out = stub("hang", extra=["--yield-command", f"test -f {flag}"])
+    assert code == 4 and first == SCHEDULE[:3]
+    for pid in map(int, flag.read_text().split()):
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    assert "newton_s1" not in (out / "manifest.csv").read_text()
+    code, trained, _ = stub(extra=["--yield-command", "false"])
+    assert code == 0 and trained[3:] == SCHEDULE[2:]
+
+
+def test_yield_before_a_run_starts_nothing(stub):
+    code, trained, _ = stub(extra=["--yield-command", "true"])
+    assert code == 4 and trained == []
+
+
+def test_a_yield_command_that_cannot_run_is_refused(stub):
+    code, trained, _ = stub(extra=["--yield-command", "/no/such/command"])
+    assert code == 3 and trained == []
+
+
+def test_busy_machine_withholds_throughput_but_keeps_reward(stub):
+    MACHINE["state"] = "busy"
+    code, _, out = stub()
+    assert code == 0
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["throughput"] == "not reported: machine busy"
+    assert summary["newton_over_physx_training_fps"] is None
+    assert all("training_fps" not in summary["arms"][b] for b in ("physx", "newton"))
+    assert "final_reward" in summary["arms"]["physx"]
+    text = (out / "summary.md").read_text()
+    assert "not reported: machine busy" in text and "60%" in text
+    assert "training fps:" not in text
+
+
+def test_one_busy_run_is_enough_to_withhold_throughput(stub):
+    code, _, out = stub()
+    path = out / "load" / "physx_s2.json"
+    load = json.loads(path.read_text())
+    load["other_gpu_processes"]["max"] = 1
+    path.write_text(json.dumps(load))
+    assert analyze_matched.main(["--run-dir", str(out)]) == 0
+    assert json.loads((out / "summary.json").read_text())["newton_over_physx_training_fps"] is None
+
+
+def test_require_idle_waits_instead_of_wasting_runs(stub, monkeypatch):
+    monkeypatch.setattr(run_benchmark, "IDLE_PRECHECK_SAMPLES", 1)
+    MACHINE["state"] = "busy"
+    code, trained, _ = stub(extra=["--require-idle"])
+    assert code == 4 and trained == []
+    MACHINE["state"] = "idle"
+    code, trained, _ = stub(extra=["--require-idle"])
+    assert code == 0 and trained == SCHEDULE
 
 
 def test_busy_gpu_is_refused(stub, monkeypatch):

@@ -25,23 +25,36 @@ from config_validator import load_yaml, normalize
 from rollout_cfg import rollout_reference
 
 args = sys.argv[1:]
+if args[0] == "-c":
+    print("{{}}")
+    sys.exit(0)
 tag, out = args[args.index("--tag") + 1], Path(args[args.index("--outdir") + 1])
 mode = os.environ["STUB_MODE"]
+with open(out.parent.parent / "recorded", "a") as handle:
+    handle.write(tag + "\n")
+if mode == "crash_late" and tag == "newton_p3":
+    sys.exit(1)
 if mode == "writes_nothing":
     sys.exit(0)
 env = rollout_reference(normalize(load_yaml(Path({resolved!r}) / f"env_{{tag.split('_')[0]}}.yaml")))
 if mode == "unmatched":
     env["sim"]["dt"] = 0.004
 (out / f"env_{{tag}}.yaml").write_text(yaml.safe_dump(env))
-x = np.full((5, 3), float(tag.startswith("newton")) + 1e-6 * int(tag[-1]))
+steps = 100 if mode == "short" else int(args[args.index("--horizon") + 1])
+x = np.full((steps, 3), float(tag.startswith("newton")) + 1e-6 * int(tag[-1]))
 np.savez(out / f"traj_{{tag}}.npz", root_pos=x, joint_pos=x, joint_vel=x)
 """
 
-# `uv run python SCRIPT ...`: skip the training sweep, run everything else for real.
+# `uv run python SCRIPT ...`: fake the training sweep, run everything else for real.
 UV = r"""#!/bin/sh
 shift 2
-case "$1" in *run_benchmark.py) exit 0 ;; esac
+case "$1" in *run_benchmark.py) mkdir -p "$3" && : > "$3/run_record.json"; exit 0 ;; esac
 exec {python} "$@"
+"""
+
+# Hermetic: the rollout harness samples the GPU, so give it an idle fake one.
+SMI = r"""#!/bin/sh
+case "$1" in --query-gpu*) echo "0, 210, 405, 0" ;; esac
 """
 
 
@@ -55,12 +68,13 @@ def executable(path, text):
 def run(tmp_path):
     (tmp_path / "bin").mkdir()
     executable(tmp_path / "bin" / "uv", UV.format(python=sys.executable))
+    executable(tmp_path / "bin" / "nvidia-smi", SMI)
     recorder = executable(
         tmp_path / "python",
         RECORDER.format(python=sys.executable, scripts=str(BENCH_DIR / "scripts"), resolved=str(RESOLVED)),
     )
 
-    def go(mode):
+    def go(mode, extra=()):
         env = {
             **os.environ,
             "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -68,7 +82,7 @@ def run(tmp_path):
             "ISAACLAB_PYTHON": recorder,
             "STUB_MODE": mode,
         }
-        script = ["bash", str(BENCH_DIR / "scripts" / "run_matched.sh"), str(tmp_path / "out")]
+        script = ["bash", str(BENCH_DIR / "scripts" / "run_matched.sh"), str(tmp_path / "out"), *extra]
         return subprocess.run(script, env=env, capture_output=True, text=True, timeout=300), tmp_path / "out"
 
     assert shutil.which("bash")
@@ -81,14 +95,48 @@ def test_matched_rollouts_reach_the_divergence_analysis(run):
     assert (out / "divergence.json").exists()
 
 
-@pytest.mark.parametrize("mode", ["writes_nothing", "unmatched"])
-def test_missing_or_unmatched_rollout_stops_the_script(run, mode):
+@pytest.mark.parametrize("mode", ["writes_nothing", "unmatched", "short"])
+def test_missing_short_or_unmatched_rollout_stops_the_script(run, mode):
     result, out = run(mode)
     assert result.returncode != 0
     assert not (out / "divergence.json").exists()
 
 
-def test_leftovers_from_an_earlier_attempt_are_refused(run):
-    assert run("ok")[0].returncode == 0
-    result, _ = run("writes_nothing")
+def recorded(out):
+    return (out.parent / "recorded").read_text().split()
+
+
+def test_rollouts_resume_where_they_stopped_and_repeat_changed_ones(run):
+    result, out = run("crash_late")
+    assert result.returncode == 1
+    first = recorded(out)
+    assert first[-1] == "newton_p3"
+    (out / "dynamics" / "traj_physx_p2.npz").write_bytes(b"truncated")
+    result, out = run("ok")
+    assert result.returncode == 0, result.stderr
+    again = recorded(out)[len(first) :]
+    assert again == ["physx_p2", *[f"newton_p{k}" for k in range(3, 9)]]
+
+
+def test_yield_is_passed_on_with_its_own_exit_code(run):
+    result, out = run("ok", ["--yield-command", "true"])
+    assert result.returncode == 4, result.stderr
+    assert not (out.parent / "recorded").exists()
+
+
+def test_a_directory_that_is_not_a_stopped_run_is_refused(run, tmp_path):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text("something else")
+    result, out = run("ok")
     assert result.returncode == 3
+    assert not (out.parent / "recorded").exists()
+
+
+def test_rollouts_of_a_different_setup_are_not_continued(run):
+    result, out = run("ok")
+    assert result.returncode == 0, result.stderr
+    record = out / "dynamics" / "run_record.json"
+    record.write_text(record.read_text().replace('"isaaclab_commit": "', '"isaaclab_commit": "x'))
+    result, _ = run("ok")
+    assert result.returncode == 3
+    assert "isaaclab_commit" in result.stderr

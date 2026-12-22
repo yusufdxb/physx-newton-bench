@@ -1,0 +1,87 @@
+{
+  "newton": {
+    "delta": 2.0,
+    "repeats_needed_per_condition": 35,
+    "run_to_run_sd": {
+      "all_repeats": {
+        "dof": 3,
+        "sd": 2.9678777537001637
+      },
+      "within_condition": {
+        "dof": 1,
+        "sd": 0.41119773645405894
+      }
+    },
+    "seeds": {
+      "0": {
+        "bit_identical": false,
+        "differing_tags": 20,
+        "first_differing_iteration": 0,
+        "runs": [
+          {
+            "condition": "loaded",
+            "final_reward": 19.811229133605956,
+            "source": "pnb-sweep-partial/newton_s0"
+          },
+          {
+            "condition": "loaded",
+            "final_reward": 19.229707717895508,
+            "source": "pnb-sweep-partial2/newton_s0"
+          },
+          {
+            "condition": "july",
+            "final_reward": 21.5123386,
+            "source": "results10.csv/newton_s0"
+          }
+        ]
+      },
+      "1": {
+        "runs": [
+          {
+            "condition": "loaded",
+            "final_reward": 15.304754829406738,
+            "source": "pnb-sweep-partial/newton_s1"
+          },
+          {
+            "condition": "july",
+            "final_reward": 22.1765494,
+            "source": "results10.csv/newton_s1"
+          }
+        ]
+      }
+    },
+    "test": null,
+    "verdict": "not bit-reproducible; load effect not testable with these runs"
+  },
+  "physx": {
+    "seeds": {
+      "0": {
+        "bit_identical": true,
+        "differing_tags": 0,
+        "first_differing_iteration": null,
+        "runs": [
+          {
+            "condition": "loaded",
+            "final_reward": 28.161245155334473,
+            "source": "pnb-sweep-partial/physx_s0"
+          },
+          {
+            "condition": "loaded",
+            "final_reward": 28.161245155334473,
+            "source": "pnb-sweep-partial2/physx_s0"
+          }
+        ]
+      },
+      "1": {
+        "runs": [
+          {
+            "condition": "loaded",
+            "final_reward": 26.652046394348144,
+            "source": "pnb-sweep-partial/physx_s1"
+          }
+        ]
+      }
+    },
+    "verdict": "bit-identical repeats, only under: loaded"
+  }
+}

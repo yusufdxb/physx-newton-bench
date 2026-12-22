@@ -165,6 +165,24 @@ def canonical(arm: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def run_matches(
+    params_dir: Path, backend: str, *, seed: int, num_envs: int, max_iterations: int, planned_hash: str
+) -> bool:
+    """Did a finished run use exactly the config that would be launched for it now?"""
+    try:
+        arm = {kind: normalize(load_yaml(Path(params_dir) / f"{kind}.yaml")) for kind in ("env", "agent")}
+    except (OSError, yaml.YAMLError):
+        return False
+    requested = [
+        (arm["env"], "seed", seed),
+        (arm["env"], "scene.num_envs", num_envs),
+        (arm["agent"], "seed", seed),
+        (arm["agent"], "max_iterations", max_iterations),
+    ]
+    same = all(get_path(cfg, path) == want for cfg, path, want in requested)
+    return same and digest(canonical(arm)) == planned_hash
+
+
 def reference_arm(preset: dict[str, Any], backend: str) -> dict[str, Any]:
     return load_arm(BENCH_DIR / preset["reference_dir"], backend)
 

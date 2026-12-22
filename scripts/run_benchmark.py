@@ -9,9 +9,19 @@
 4. Gate the configs each finished pair actually dumped. A failure stops the sweep.
 5. Parse the TensorBoard logs and write summary.json and summary.md (analyze_matched.py).
 
+Running the same command on the same --out-dir continues a stopped sweep. A finished run
+is kept only if it exited 0, logged every iteration and dumped the config that would be
+launched now; anything else is repeated. A changed commit, code, preset, Isaac Lab or
+package version refuses to resume.
+
+--yield-command CMD is polled during runs; when it exits 0 the current run is stopped
+(whole process group) and the harness exits 4, ready to resume. Machine load is recorded
+for every run (machine_load.py); --require-idle only keeps runs within its limits.
+
 --resolve-only stops after step 2 and needs no GPU. --plan prints the commands only.
 There is no option to run unmatched configs. Exit codes: 0 done, 1 a run failed or
-timed out, 2 configs not matched, 3 environment not usable.
+timed out, 2 configs not matched, 3 environment not usable or resume refused,
+4 yielded or waiting for an idle machine.
 """
 
 from __future__ import annotations
@@ -27,13 +37,22 @@ import time
 from pathlib import Path
 
 import analyze_matched
-from config_validator import BACKENDS, BENCH_DIR, DEFAULT_PRESET, load_yaml, validate_dir
+import machine_load
+from config_validator import BACKENDS, BENCH_DIR, DEFAULT_PRESET, load_yaml, run_matches, validate_dir
+from harness import (
+    EXIT_YIELDED,
+    ResumeRefused,
+    fingerprint,
+    interrupt_on_sigterm,
+    open_record,
+    run_group,
+    yield_requested,
+)
+from machine_load import violations
 
 EXIT_OK, EXIT_RUN_FAILED, EXIT_UNMATCHED, EXIT_ENVIRONMENT = 0, 1, 2, 3
-VERSION_PROBE = (
-    "import importlib.metadata as m, json; print(json.dumps({p: m.version(p) for p in "
-    "('isaaclab','isaaclab_physx','isaaclab_newton','newton','warp-lang','mujoco-warp','rsl-rl-lib','torch')}))"
-)
+FIELDS = ["backend", "seed", "run_name", "exit_code", "total_wall_s", "log_dir"]
+IDLE_PRECHECK_SAMPLES = 6
 
 
 def schedule(seeds: list[int]) -> list[tuple[str, int]]:
@@ -91,11 +110,6 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def git_commit(repo: Path) -> str:
-    out = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
-    return out.stdout.strip() or "unknown"
-
-
 def resolve_and_gate(python: str, preset: dict, args: argparse.Namespace, out: Path, isaaclab: Path) -> bool:
     results = []
     for seed in args.seeds:
@@ -125,6 +139,84 @@ def resolve_and_gate(python: str, preset: dict, args: argparse.Namespace, out: P
     return all(r["matched"] for r in results)
 
 
+def load_before_launch() -> dict:
+    """Load of the whole machine before a run; nothing belongs to us yet."""
+    sampler = machine_load.Sampler(pgid=-1)
+    for _ in range(IDLE_PRECHECK_SAMPLES):
+        time.sleep(machine_load.SAMPLE_S)
+        sampler.sample()
+    return machine_load.summarize(sampler.samples)
+
+
+def logged_iterations(python: str, log_dir: str, env: dict, scratch: Path) -> int:
+    manifest, result = scratch / "one_manifest.csv", scratch / "one_results.csv"
+    write_manifest(manifest, [dict(zip(FIELDS, ["physx", 0, "one", 0, 0, log_dir], strict=True))])
+    result.unlink(missing_ok=True)
+    subprocess.run(
+        [python, str(BENCH_DIR / "scripts" / "parse_events.py"), str(manifest), str(result)],
+        env=env, capture_output=True, timeout=600,
+    )  # fmt: skip
+    count = 0
+    if result.exists():
+        with result.open(encoding="utf-8") as handle:
+            count = len({row["iteration"] for row in csv.DictReader(handle)})
+    manifest.unlink(missing_ok=True)
+    result.unlink(missing_ok=True)
+    return count
+
+
+def write_manifest(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def finished_runs(
+    python: str, out: Path, record: dict, planned: dict, env: dict, isaaclab: Path
+) -> list[dict]:
+    """Manifest rows that still count; every other run of the schedule is repeated."""
+    if not (out / "manifest.csv").is_file():
+        return []
+    with (out / "manifest.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    kept = []
+    for row in rows:
+        backend, seed = row["backend"], int(row["seed"])
+        log_dir = Path(row["log_dir"].replace("$ISAACLAB_PATH", str(isaaclab)))
+        if (
+            row["exit_code"] == "0"
+            and row["log_dir"]
+            and (out / "load" / f"{row['run_name']}.json").is_file()
+            and run_matches(
+                log_dir / "params", backend, seed=seed, num_envs=record["num_envs"],
+                max_iterations=record["max_iterations"], planned_hash=planned[seed][backend],
+            )
+            and logged_iterations(python, row["log_dir"], env, out) == record["max_iterations"]
+        ):  # fmt: skip
+            copy_params(log_dir / "params", out / "params" / f"s{seed}", backend, isaaclab)
+            kept.append(row)
+        else:
+            print(f"[BENCHMARK] discarding {row['run_name']}: not a complete run of this sweep")
+    return kept
+
+
+def planned_hashes(out: Path) -> dict[int, dict]:
+    before = json.loads((out / "parity_before_launch.json").read_text(encoding="utf-8"))
+    return {r["seed"]: r["seed_normalized_sha256"] for r in before}
+
+
+def gate_pair(out: Path, preset: dict, seed: int, planned: dict, args: argparse.Namespace) -> bool:
+    result = gate(out / "params" / f"s{seed}", preset, seed, args)
+    if result["seed_normalized_sha256"] != planned[seed]:
+        result["matched"] = False
+        result["problems"].append("dumped config differs from the one resolved before launch")
+    write_json(out / "params" / f"s{seed}" / "parity.json", result)
+    if not result["matched"]:
+        print(f"[BENCHMARK] stop: seed {seed} ran unmatched: {result['problems']}", file=sys.stderr)
+    return result["matched"]
+
+
 def run(args: argparse.Namespace) -> int:
     preset = load_yaml(args.preset)
     args.seeds = args.seeds if args.seeds is not None else preset["seeds"]
@@ -141,81 +233,89 @@ def run(args: argparse.Namespace) -> int:
         print("Set ISAACLAB_PATH and ISAACLAB_PYTHON.", file=sys.stderr)
         return EXIT_ENVIRONMENT
     out = args.out_dir.resolve()
-    if out.exists() and any(out.iterdir()):
-        print(f"{out} is not empty; results from two sweeps must not mix.", file=sys.stderr)
+    if args.resolve_only and out.exists() and any(out.iterdir()):
+        print(f"{out} is not empty.", file=sys.stderr)
         return EXIT_ENVIRONMENT
-    if not args.resolve_only and (busy := other_gpu_processes()):
-        print(f"GPU already has compute processes, not timing on it: {busy}", file=sys.stderr)
-        return EXIT_ENVIRONMENT
-    out.mkdir(parents=True, exist_ok=True)
+    identity = fingerprint(
+        python, isaaclab, args.preset,
+        preset=preset["name"], seeds=args.seeds, hardware=args.hardware_label,
+        num_envs=args.num_envs or preset["num_envs"],
+        max_iterations=args.max_iterations or preset["max_iterations"],
+    )  # fmt: skip
+    record, resumed = open_record(out, identity, experiment_name=args.experiment_name)
+    args.experiment_name = record["experiment_name"]
 
+    previous = planned_hashes(out) if resumed and (out / "parity_before_launch.json").is_file() else None
+    shutil.rmtree(out / "resolved", ignore_errors=True)
     if not resolve_and_gate(python, preset, args, out, isaaclab):
         print("[BENCHMARK] refused: configs are not matched. Nothing was trained.", file=sys.stderr)
         return EXIT_UNMATCHED
     if args.resolve_only:
         print(f"[BENCHMARK] configs matched for seeds {args.seeds}")
         return EXIT_OK
+    planned = planned_hashes(out)
+    if previous is not None and planned != previous:
+        raise ResumeRefused("the configs resolved now differ from the ones this sweep started with")
 
-    versions = subprocess.run([python, "-c", VERSION_PROBE], capture_output=True, text=True, timeout=120)
-    write_json(
-        out / "run_record.json",
-        {
-            "preset": preset["name"],
-            "seeds": args.seeds,
-            "num_envs": args.num_envs or preset["num_envs"],
-            "max_iterations": args.max_iterations or preset["max_iterations"],
-            "bench_commit": git_commit(BENCH_DIR),
-            "isaaclab_commit": git_commit(isaaclab),
-            "versions": json.loads(versions.stdout) if versions.returncode == 0 else "unavailable",
-            "hardware": args.hardware_label,
-        },
-    )
-    env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "PYTHONUNBUFFERED": "1"}
-    (out / "logs").mkdir()
-    rows: list[dict] = []
-    fields = ["backend", "seed", "run_name", "exit_code", "total_wall_s", "log_dir"]
-    done: set[tuple[str, int]] = set()
-    before = json.loads((out / "parity_before_launch.json").read_text(encoding="utf-8"))
-    planned = {r["seed"]: r["seed_normalized_sha256"] for r in before}
-    for backend, seed in schedule(args.seeds):
+    env = {
+        **os.environ,
+        "OMNI_KIT_ACCEPT_EULA": "YES",
+        "PYTHONUNBUFFERED": "1",
+        "ISAACLAB_PATH": str(isaaclab),
+    }
+    for sub in ("logs", "load"):
+        (out / sub).mkdir(exist_ok=True)
+    rows = finished_runs(python, out, record, planned, env, isaaclab)
+    write_manifest(out / "manifest.csv", rows)
+    done = {(r["backend"], int(r["seed"])) for r in rows}
+    todo = [run_id for run_id in schedule(args.seeds) if run_id not in done]
+    if resumed:
+        print(f"[BENCHMARK] resuming: {len(done)} runs finished, {len(todo)} to run")
+    for seed in args.seeds:
+        if all((b, seed) in done for b in BACKENDS) and not gate_pair(out, preset, seed, planned, args):
+            return EXIT_UNMATCHED
+    if todo and (busy := other_gpu_processes()):
+        print(f"GPU already has compute processes, not starting: {busy}", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+
+    for backend, seed in todo:
         name = f"{backend}_s{seed}"
+        if yield_requested(args.yield_command):
+            print(f"[BENCHMARK] yielded before {name}; run the same command to resume")
+            return EXIT_YIELDED
+        if args.require_idle and (found := violations(load_before_launch())):
+            print(f"[BENCHMARK] machine busy before {name}: {found}; run again to resume")
+            return EXIT_YIELDED
+        experiment = isaaclab / "logs" / "rsl_rl" / args.experiment_name
+        earlier = set(experiment.glob(f"*_{name}"))
         started = time.perf_counter()
-        with (out / "logs" / f"{name}.log").open("w", encoding="utf-8") as log:
-            try:
-                code = subprocess.run(
-                    train_command(python, preset, backend, seed, args),
-                    cwd=isaaclab, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=args.run_timeout,
-                ).returncode  # fmt: skip
-            except subprocess.TimeoutExpired:
-                code = -1
+        code, reason, load = run_group(
+            train_command(python, preset, backend, seed, args),
+            log=out / "logs" / f"{name}.log", cwd=isaaclab, env=env,
+            timeout=args.run_timeout, yield_command=args.yield_command,
+        )  # fmt: skip
         wall = time.perf_counter() - started
-        found = sorted((isaaclab / "logs" / "rsl_rl" / args.experiment_name).glob(f"*_{name}"))
+        if reason == "yield":
+            print(f"[BENCHMARK] yielded during {name}; that run will be repeated on resume")
+            return EXIT_YIELDED
+        found = sorted(set(experiment.glob(f"*_{name}")) - earlier)
         log_dir = str(found[-1]).replace(str(isaaclab), "$ISAACLAB_PATH") if found else ""
-        rows.append(dict(zip(fields, [backend, seed, name, code, f"{wall:.3f}", log_dir], strict=True)))
-        with (out / "manifest.csv").open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(rows)
         if code != 0 or not found:
-            print(f"[BENCHMARK] stop: {name} exit={code} log_dir={log_dir!r}", file=sys.stderr)
+            print(f"[BENCHMARK] stop: {name} {reason} exit={code} log_dir={log_dir!r}", file=sys.stderr)
             return EXIT_RUN_FAILED
+        if args.require_idle and (problems := violations(load)):
+            print(f"[BENCHMARK] {name} ran on a busy machine ({problems}); not kept, run again")
+            return EXIT_YIELDED
+        write_json(out / "load" / f"{name}.json", load)
+        rows.append(dict(zip(FIELDS, [backend, seed, name, code, f"{wall:.3f}", log_dir], strict=True)))
+        write_manifest(out / "manifest.csv", rows)
         copy_params(found[-1] / "params", out / "params" / f"s{seed}", backend, isaaclab)
         done.add((backend, seed))
-        if all((b, seed) in done for b in BACKENDS):
-            result = gate(out / "params" / f"s{seed}", preset, seed, args)
-            if result["seed_normalized_sha256"] != planned[seed]:
-                result["matched"] = False
-                result["problems"].append("dumped config differs from the one resolved before launch")
-            write_json(out / "params" / f"s{seed}" / "parity.json", result)
-            if not result["matched"]:
-                print(f"[BENCHMARK] stop: seed {seed} ran unmatched: {result['problems']}", file=sys.stderr)
-                return EXIT_UNMATCHED
+        if all((b, seed) in done for b in BACKENDS) and not gate_pair(out, preset, seed, planned, args):
+            return EXIT_UNMATCHED
 
     parse = [python, str(BENCH_DIR / "scripts" / "parse_events.py"), str(out / "manifest.csv")]
-    subprocess.run(
-        [*parse, str(out / "results.csv")],
-        env={**env, "ISAACLAB_PATH": str(isaaclab)}, check=True, timeout=600,
-    )  # fmt: skip
+    subprocess.run([*parse, str(out / "results.csv")], env=env, check=True, timeout=600)
     return analyze_matched.main(["--run-dir", str(out), "--preset", str(args.preset)])
 
 
@@ -230,12 +330,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-iterations", type=int, default=None)
     parser.add_argument("--run-timeout", type=float, default=1800.0, help="seconds per training run")
     parser.add_argument("--hardware-label", default="single consumer NVIDIA GPU")
+    parser.add_argument("--yield-command", help="shell command; exit 0 means stop now and free the GPU")
+    parser.add_argument("--require-idle", action="store_true", help="only keep runs within the idle limits")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--resolve-only", action="store_true")
+    interrupt_on_sigterm()
     try:
         return run(parser.parse_args(argv))
-    except RuntimeError as error:
+    except (RuntimeError, ResumeRefused) as error:
         print(f"[BENCHMARK] {error}", file=sys.stderr)
         return EXIT_ENVIRONMENT
 

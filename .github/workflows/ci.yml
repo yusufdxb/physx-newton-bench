@@ -30,6 +30,10 @@ jobs:
           scripts/divergence.py
           scripts/resolve_configs.py
           scripts/rollout_cfg.py
+          scripts/machine_load.py
+          scripts/harness.py
+          scripts/run_rollouts.py
+          scripts/compare_repeats.py
           tests/
       - run: uv run pytest -v
       - name: Parity gate passes the resolved matched configs

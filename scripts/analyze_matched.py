@@ -6,6 +6,9 @@ the same, seed aside, as each other and as the configs resolved before launch, a
 (exit 1) unless every run exited 0 and logged all its iterations. The first
 WARMUP_ITERATIONS of each run are left out of throughput. Intervals are 95%
 percentile bootstrap over seeds; with fewer than 3 seeds none is reported.
+
+Throughput is reported only if every run stayed within the idle limits in
+machine_load.py. Reward does not depend on that.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from config_validator import BACKENDS, DEFAULT_PRESET, load_yaml, validate_dir
+from machine_load import LIMITS, violations
 
 WARMUP_ITERATIONS = 10
 N_BOOT = 10_000
@@ -85,12 +89,21 @@ def summarize(run_dir: Path, preset: dict) -> dict:
             reward.append(float(run[-1]["mean_reward"]))
         metrics[backend] = {"training_fps": np.array(fps), "final_reward": np.array(reward)}
 
+    loads = {}
+    for backend in BACKENDS:
+        for seed in seeds:
+            path = run_dir / "load" / f"{backend}_s{seed}.json"
+            load = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+            loads[f"{backend}_s{seed}"] = {"violations": violations(load), "load": load}
+    idle = not any(entry["violations"] for entry in loads.values())
+
     n = len(seeds)
     p, q = metrics["physx"], metrics["newton"]
     arms = {
         b: {
             name: {"iqm": iqm(v), "ci95": bootstrap(n, lambda i, v=v: iqm(v[i])), "per_seed": v.tolist()}
             for name, v in m.items()
+            if idle or name != "training_fps"
         }
         for b, m in metrics.items()
     }
@@ -101,7 +114,12 @@ def summarize(run_dir: Path, preset: dict) -> dict:
         "warmup_iterations_excluded": WARMUP_ITERATIONS,
         "n_seeds": n,
         "arms": arms,
-        "newton_over_physx_training_fps": {"value": ratio(np.arange(n)), "ci95": bootstrap(n, ratio)},
+        "throughput": "reported" if idle else "not reported: machine busy",
+        "idle_limits": LIMITS,
+        "load": loads,
+        "newton_over_physx_training_fps": (
+            {"value": ratio(np.arange(n)), "ci95": bootstrap(n, ratio)} if idle else None
+        ),
         "physx_minus_newton_final_reward": {
             "iqm": iqm(difference),
             "ci95": bootstrap(n, lambda i: iqm(difference[i])),
@@ -126,16 +144,45 @@ def render(summary: dict) -> str:
         "| metric (IQM [95% CI over seeds]) | PhysX | Newton |",
         "|---|---|---|",
     ]
+    idle = summary["throughput"] == "reported"
     for name, digits in (("training_fps", 0), ("final_reward", 2)):
+        if name == "training_fps" and not idle:
+            lines.append(f"| {name} | {summary['throughput']} | {summary['throughput']} |")
+            continue
         cells = [
             fmt(summary["arms"][b][name]["iqm"], summary["arms"][b][name]["ci95"], digits) for b in BACKENDS
         ]
         lines.append(f"| {name} | {cells[0]} | {cells[1]} |")
     ratio, diff = summary["newton_over_physx_training_fps"], summary["physx_minus_newton_final_reward"]
+    lines.append("")
+    if idle:
+        lines.append(f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}")
+    lines += (
+        [
+            f"PhysX - Newton final reward (IQM of paired seeds): {fmt(diff['iqm'], diff['ci95'], 2)}",
+            "",
+            "## Machine load per run",
+            "",
+            "Share of CPU used by other processes, 1-minute load on "
+            f"{next(iter(summary['load'].values()))['load']['cpu_count']} CPUs, other GPU compute processes.",
+            "",
+            "| run | other CPU mean | p95 | load1 mean | other GPU processes | counts for throughput |",
+            "|---|---:|---:|---:|---:|---|",
+        ]
+        if all(e["load"] for e in summary["load"].values())
+        else ["", "## Machine load: records missing", ""]
+    )
+    for run_name, entry in summary["load"].items():
+        load = entry["load"]
+        if not load or not load.get("other_cpu_share"):
+            continue
+        gpu = load.get("other_gpu_processes")
+        lines.append(
+            f"| {run_name} | {load['other_cpu_share']['mean']:.0%} | {load['other_cpu_share']['p95']:.0%} "
+            f"| {load['load1']['mean']:.1f} | {int(gpu['max']) if gpu else 'unknown'} "
+            f"| {'; '.join(entry['violations']) or 'yes'} |"
+        )
     lines += [
-        "",
-        f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}",
-        f"PhysX - Newton final reward (IQM of paired seeds): {fmt(diff['iqm'], diff['ci95'], 2)}",
         "",
         "Matched configuration is not matched physics. Not covered by the parity gate:",
         "",

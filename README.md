@@ -90,13 +90,15 @@ uv run python scripts/config_validator.py --params-dir results/strengthen/params
 uv run python scripts/run_benchmark.py --plan                                        # print commands
 ```
 
-### Matched rerun (not run)
+### Matched rerun (incomplete)
 
-No number in this repository comes from it. On an otherwise idle GPU, with Isaac Lab
-`a4a7602f` (and `tensorboard` in its environment):
+The sweep was started twice on 2026-12-21 on a shared, loaded machine and stopped after 4
+and 2 of 20 runs. No summary was produced, and no throughput from those runs is reported.
+On Isaac Lab `a4a7602f` (with `tensorboard` in its environment):
 
 ```bash
-ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python scripts/run_matched.sh
+ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
+  scripts/run_matched.sh results/matched_run [--yield-command CMD]
 ```
 
 | arm | runs per backend |
@@ -104,19 +106,91 @@ ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python scripts
 | training, 2048 envs, 300 iterations, seeds 0 to 9, leading backend alternates | 10 |
 | open-loop tape, 300 steps: 1 nominal, 8 with initial joint offsets in +-1e-4 rad | 9 |
 
-Fixed before any run:
+Fixed before any result was seen:
 
 - throughput is mean fps per run without the first 10 iterations, as IQM over seeds;
   reward is the last iteration, and the PhysX minus Newton reward difference is the IQM of
   the per-seed differences; all with 95% bootstrap intervals;
+- throughput is reported only if every training run stayed within the idle limits: other
+  processes used at most 10% of CPU on average and 25% at the 95th percentile, and no
+  other process computed on the GPU (`scripts/machine_load.py`, with reasons). Otherwise
+  the summary says `not reported: machine busy` and lists each run's load. Reward and
+  divergence do not depend on this;
 - a cross-engine trajectory gap counts as excess only above 10 times the largest
   same-engine gap at that step, and above 1e-4 (growth rates are reported alongside);
 - each rollout's dumped config must pass the rollout form of the gate;
-- nothing is summarized if another process is on the GPU at start, any pair fails the
-  gate, a run fails, times out (1800 s) or logs fewer than 300 iterations.
+- no sweep starts while another process is on the GPU, and nothing is summarized if any
+  pair fails the gate or a run fails, times out (1800 s) or logs fewer than 300 iterations.
 
 A reward difference from this rerun compares two matched configurations, not the two
 solvers: solver settings and the `unverifiable` items still differ.
+
+**Stopping and resuming.** The same command continues a stopped sweep. A finished run is
+kept only if it exited 0, logged every iteration and dumped the config that would be
+launched now; a partial run is repeated. A changed commit, code, preset, Isaac Lab or
+package version refuses to resume. With `--yield-command CMD`, `CMD` is polled every 15 s;
+when it exits 0 (or hangs for 30 s) the run's whole process group is stopped and the
+command exits 4. Ctrl-C and SIGTERM stop the process group too.
+
+### Controlled throughput repeat (not run)
+
+```bash
+ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
+  uv run python scripts/run_benchmark.py --require-idle --out-dir results/throughput_idle
+```
+
+- Idle limits as above, checked for 30 s before each run and over the run itself. A run
+  that does not meet them is not kept and the command exits 4; run it again later.
+- Warm-up: the first 10 iterations of each run are excluded. Every run is a new process.
+- Order and repeats: seeds 0 to 9 on both backends, leading backend alternating (the
+  preset schedule), so 10 independent runs per backend.
+- Time: an estimate from the July runs (116 s PhysX, 79 s Newton) is about 33 minutes of
+  GPU time, plus about 10 minutes of idle checks. It is not a measurement of this plan.
+- A new output directory: runs kept without `--require-idle` may have been busy.
+
+The July throughput in the table above has no load record.
+
+### Does machine load change the simulation?
+
+From the Isaac Lab `a4a7602f` and rsl_rl 5.0.1 training path, by reading the code:
+
+- wall-clock reads feed only logging and names: `rsl_rl/runners/on_policy_runner.py:80,100,110`
+  (iteration timing), `scripts/reinforcement_learning/rsl_rl/train.py:134,179,206` (log
+  directory, printed duration);
+- `isaaclab_physx/physics/physx_manager.py:110-111` stops an animation recording by wall
+  clock, and only when recording is enabled (line 79);
+- the seed is the requested one (`train.py:108`); `isaaclab/utils/seed.py:24-25` draws a
+  random seed only if none is given;
+- no asynchronous stepping or timeout was found in the environment step path;
+- MuJoCo-Warp assigns contact and constraint slots with `wp.atomic_add`
+  (`mujoco_warp/_src/collision_driver.py:342`, `collision_core.py:210`,
+  `constraint.py:178`), so their order depends on GPU thread scheduling. This is a likely
+  but untested reason for Newton's differences below.
+
+Measured, 2048 envs, both sweeps on a loaded machine
+(`results/load_check/repeats_2026-12-21.json`; the logs behind it are local):
+
+| engine | repeats of seed 0 | result |
+|---|---|---|
+| PhysX | 2 | every logged simulation and learning scalar identical at all 300 iterations |
+| Newton | 2 | 20 scalars differ, from iteration 0; final reward 19.8 and 19.2 |
+
+So load does not appear in the code path, and PhysX repeated exactly despite different
+iteration timing. An idle run has not been compared yet: one idle PhysX run of seed 0 that
+matches bit for bit would rule out a load effect on it. Newton needs statistics. Including
+the July runs of the same config, the run-to-run spread of final reward (mean of the last
+10 iterations) is about 3.0 with 3 degrees of freedom, so detecting a load difference of
+2.0 takes about 35 idle and 35 loaded repeats. That figure is rough, and roughly 3 hours of
+GPU time (estimate).
+
+```bash
+# one repeat per condition and invocation; use a new directory each time
+uv run python scripts/run_benchmark.py --seeds 0 --require-idle --out-dir results/idle_s0_1
+uv run python scripts/run_benchmark.py --seeds 0 --out-dir results/loaded_s0_1
+# compare
+ISAACLAB_PATH=/path/to/IsaacLab uv run --with tensorboard python scripts/compare_repeats.py \
+  --sweep idle=results/idle_s0_1 --sweep loaded=results/loaded_s0_1 --out-json repeats.json
+```
 
 ## Reproducing the July stock run
 
@@ -142,13 +216,14 @@ describe these runs.
 - [`report.md`](report.md): full writeup: methodology, tables, figures, the
   dynamics-equivalence probe, and the gain-representation trace
 - `scripts/`: probes, training orchestration, dynamics recorder/comparator, analysis,
-  parity gate, matched harness, divergence baseline analysis
+  parity gate, matched harness with resume and load record, repeat comparison, divergence
+  baseline analysis
 - `configs/`: matched preset and the configs Isaac Lab resolved from it
 - `results/`: raw artifacts (probe JSONs, manifests, per-iteration CSVs, pillar-1 npz)
 
 ## Roadmap
 
-- Run the matched rerun described above.
+- Finish the matched rerun and the idle throughput repeat described above.
 - Compare tuned-buffer memory footprints for both backends.
 - Add per-backend tuning and a transfer evaluation to the reward comparison.
 

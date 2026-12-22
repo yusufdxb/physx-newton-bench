@@ -1,0 +1,40 @@
+{
+  "inputs": {
+    "newton_repeat_dof": 3,
+    "newton_sd_between_repeats_of_a_seed": 2.845913555299137,
+    "newton_share_of_variance_explained_by_seed": 0.3197141738824867,
+    "sd_between_seeds_july": {
+      "newton": 3.4504520222494666,
+      "physx": 2.6514229712771717
+    }
+  },
+  "n_seeds": 10,
+  "trials": 4000,
+  "true_difference": {
+    "0.0": {
+      "coverage": 0.92975,
+      "median_half_width": 2.8426143379860185,
+      "share_excluding_zero": 0.07025
+    },
+    "2.0": {
+      "coverage": 0.92975,
+      "median_half_width": 2.842614337986018,
+      "share_excluding_zero": 0.27675
+    },
+    "3.0": {
+      "coverage": 0.92975,
+      "median_half_width": 2.842614337986018,
+      "share_excluding_zero": 0.53275
+    },
+    "4.0": {
+      "coverage": 0.92975,
+      "median_half_width": 2.842614337986018,
+      "share_excluding_zero": 0.75275
+    },
+    "5.0": {
+      "coverage": 0.92975,
+      "median_half_width": 2.8426143379860176,
+      "share_excluding_zero": 0.90825
+    }
+  }
+}

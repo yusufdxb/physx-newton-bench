@@ -2,8 +2,9 @@
 """Record the open-loop rollouts of both engines and compare them (arm 2 of run_matched.sh).
 
 One nominal and eight perturbed rollouts per engine, then divergence.py. Running the
-same command again continues where it stopped: a recording is kept only if it exited 0,
-is complete, is unchanged on disk and passes the rollout config gate.
+same command again continues where it stopped. Every launch is written to attempts.jsonl.
+Unfinished recordings are repeated; a finished one is never repeated, and if it no longer
+agrees with the attempt log the sweep is not resumed.
 Exit codes as for run_benchmark.py.
 """
 
@@ -28,13 +29,20 @@ from config_validator import (
     validate_rollout,
 )
 from harness import (
+    EXIT_GPU_HELD,
     EXIT_YIELDED,
+    AttemptLog,
+    GpuStillHeld,
     ResumeRefused,
+    Stopped,
+    YieldCommandFailed,
+    check_stop,
     file_digest,
     fingerprint,
-    interrupt_on_sigterm,
+    handle_stop_signals,
     open_record,
     run_group,
+    say,
     yield_requested,
 )
 
@@ -89,37 +97,49 @@ def run(args: argparse.Namespace) -> int:
         raise ResumeRefused("the action tape in the output directory was changed")
     (out / "load").mkdir(exist_ok=True)
 
-    done_path = out / "done.json"
-    done = json.loads(done_path.read_text(encoding="utf-8")) if done_path.is_file() else {}
+    attempts = AttemptLog(out)
+    finished = attempts.finished()
     env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "PYTHONUNBUFFERED": "1"}
     for backend, k in tags():
         tag = f"{backend}_p{k}"
         trajectory = out / f"traj_{tag}.npz"
-        unchanged = tag in done and trajectory.is_file() and file_digest(trajectory) == done[tag]
-        if unchanged and not complete(out, preset, backend, tag, horizon):
+        if tag in finished:
+            unchanged = trajectory.is_file() and file_digest(trajectory) == finished[tag]["sha256"]
+            if not unchanged or complete(out, preset, backend, tag, horizon):
+                raise ResumeRefused(
+                    f"{tag} finished earlier but its files are missing or changed; start a new directory"
+                )
             continue
-        done.pop(tag, None)
         for leftover in (trajectory, out / f"env_{tag}.yaml", out / f"model_{tag}.json"):
             leftover.unlink(missing_ok=True)
+        check_stop()
         if yield_requested(args.yield_command):
             print(f"[ROLLOUT] yielded before {tag}; run the same command to resume")
             return EXIT_YIELDED
-        code, reason, load = run_group(
-            command(python, preset["task"], backend, k, out, horizon),
-            log=out / f"{tag}.log", env=env, timeout=args.run_timeout, yield_command=args.yield_command,
-        )  # fmt: skip
-        if reason == "yield":
-            print(f"[ROLLOUT] yielded during {tag}; it will be recorded again")
+        number = attempts.start(tag)
+        try:
+            code, reason, load = run_group(
+                command(python, preset["task"], backend, k, out, horizon),
+                log=out / f"{tag}.a{number}.log", env=env,
+                timeout=args.run_timeout, yield_command=args.yield_command,
+            )  # fmt: skip
+        except Exception as error:
+            attempts.end(number, f"stopped: {type(error).__name__}: {error}")
+            raise
+        if reason in ("yield", "signal"):
+            attempts.end(number, f"stopped: {reason}")
+            print(f"[ROLLOUT] stopped during {tag} ({reason}); it will be recorded again")
             return EXIT_YIELDED
         if code != 0:
-            print(f"[ROLLOUT] stop: {tag} {reason} exit={code}", file=sys.stderr)
+            attempts.end(number, f"failed: {reason}", exit_code=code)
+            say(f"[ROLLOUT] stop: {tag} {reason} exit={code}")
             return 1
         if problems := complete(out, preset, backend, tag, horizon):
-            print(f"[ROLLOUT] stop: {tag}: {problems}", file=sys.stderr)
+            attempts.end(number, "rejected", problems=problems)
+            say(f"[ROLLOUT] stop: {tag}: {problems}")
             return 2 if (out / f"env_{tag}.yaml").is_file() and trajectory.is_file() else 1
         (out / "load" / f"{tag}.json").write_text(json.dumps(load, sort_keys=True) + "\n", encoding="utf-8")
-        done[tag] = file_digest(trajectory)
-        done_path.write_text(json.dumps(done, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        attempts.end(number, "finished", sha256=file_digest(trajectory))
 
     def files(backend: str) -> list[str]:
         return [str(out / f"traj_{backend}_p{k}.npz") for k in range(1, PERTURBED + 1)]
@@ -140,11 +160,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preset", type=Path, default=DEFAULT_PRESET)
     parser.add_argument("--run-timeout", type=float, default=900.0, help="seconds per recording")
     parser.add_argument("--yield-command", help="shell command; exit 0 means stop now and free the GPU")
-    interrupt_on_sigterm()
+    handle_stop_signals()
     try:
         return run(parser.parse_args(argv))
-    except (RuntimeError, ResumeRefused) as error:
-        print(f"[ROLLOUT] {error}", file=sys.stderr)
+    except Stopped as error:
+        say(f"[ROLLOUT] {error}; no recorder is left running")
+        return EXIT_YIELDED
+    except GpuStillHeld as error:
+        say(f"[ROLLOUT] GPU may still be held: {error}")
+        return EXIT_GPU_HELD
+    except (RuntimeError, ResumeRefused, YieldCommandFailed) as error:
+        say(f"[ROLLOUT] {error}")
         return 3
 
 

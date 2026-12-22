@@ -21,10 +21,17 @@ from pathlib import Path
 import numpy as np
 
 from config_validator import BACKENDS, DEFAULT_PRESET, load_yaml, validate_dir
+from harness import AttemptLog, ResumeRefused
 from machine_load import LIMITS, violations
 
 WARMUP_ITERATIONS = 10
 N_BOOT = 10_000
+# Added before the full sweep, with two pairs from stopped sweeps already seen. The
+# estimator was not changed. Numbers: scripts/power_check.py.
+READING = (
+    "Seeds label runs; Newton is not reproducible per seed. Intervals include run-to-run "
+    "variation. Differences under about 4 may be missed. All attempts are listed."
+)
 
 
 class UnmatchedError(Exception):
@@ -69,6 +76,12 @@ def summarize(run_dir: Path, preset: dict) -> dict:
         dumped[seed] = result["seed_normalized_sha256"]
     require_one_config({r["seed"]: r["seed_normalized_sha256"] for r in before}, dumped)
 
+    attempts = AttemptLog(run_dir)
+    finished = attempts.finished()
+    with (run_dir / "manifest.csv").open(encoding="utf-8") as handle:
+        listed = {r["run_name"]: r["log_dir"] for r in csv.DictReader(handle)}
+    if listed != {name: a["row"]["log_dir"] for name, a in finished.items()}:
+        raise RuntimeError("the manifest and the attempt log disagree")
     with (run_dir / "manifest.csv").open(encoding="utf-8") as handle:
         exits = {(r["backend"], int(r["seed"])): r["exit_code"] for r in csv.DictReader(handle)}
     rows: dict[tuple[str, int], list[dict]] = {}
@@ -124,6 +137,11 @@ def summarize(run_dir: Path, preset: dict) -> dict:
             "iqm": iqm(difference),
             "ci95": bootstrap(n, lambda i: iqm(difference[i])),
         },
+        "reading_this": READING,
+        "attempts": [
+            {k: a.get(k) for k in ("attempt", "run", "started_utc", "outcome", "final_reward")}
+            for a in attempts.attempts()
+        ],
         "unmatched_by_engine_design": preset["backend_specific"],
         "unverifiable": preset["unverifiable"],
     }
@@ -140,6 +158,8 @@ def render(summary: dict) -> str:
         f"Measured in simulation. {summary['n_seeds']} seeds per backend, {record['num_envs']} envs, "
         f"{record['max_iterations']} iterations, {record['hardware']}. First "
         f"{summary['warmup_iterations_excluded']} iterations excluded from throughput.",
+        "",
+        summary["reading_this"],
         "",
         "| metric (IQM [95% CI over seeds]) | PhysX | Newton |",
         "|---|---|---|",
@@ -184,6 +204,16 @@ def render(summary: dict) -> str:
         )
     lines += [
         "",
+        "## All attempts",
+        "",
+        "| attempt | run | outcome | final reward |",
+        "|---:|---|---|---:|",
+        *[
+            f"| {a['attempt']} | {a['run']} | {a['outcome']} | "
+            f"{'' if a['final_reward'] is None else format(a['final_reward'], '.2f')} |"
+            for a in summary["attempts"]
+        ],
+        "",
         "Matched configuration is not matched physics. Not covered by the parity gate:",
         "",
         *[f"- {item}" for item in summary["unverifiable"]],
@@ -202,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         summary = summarize(args.run_dir, load_yaml(args.preset))
-    except (RuntimeError, FileNotFoundError) as error:
+    except (RuntimeError, FileNotFoundError, ResumeRefused) as error:
         print(f"refused: {error}")
         return 1
     except UnmatchedError as error:

@@ -2,7 +2,16 @@
 
 import random
 
-from compare_repeats import compare, permutation_p, pooled_sd, repeats_needed
+import pytest
+
+from compare_repeats import (
+    chi2_quantile,
+    compare,
+    permutation_p,
+    pooled_sd,
+    repeats_needed,
+    repeats_range,
+)
 
 
 def run(condition, offset=0.0, seed=0, backend="newton", config="c", exact=True):
@@ -44,7 +53,8 @@ def test_a_real_load_shift_is_detected_and_noise_alone_is_not():
 def test_two_runs_per_condition_cannot_reach_significance():
     runs = [run("idle", 0.0), run("idle", 0.1), run("loaded", 9.0), run("loaded", 9.1)]
     result = compare(runs, delta=2.0)["newton"]
-    assert result["test"]["p"] is None and "not testable" in result["verdict"]
+    assert result["by_metric"]["last_iteration"]["test"]["p"] is None
+    assert "not testable" in result["verdict"]
 
 
 def test_permutation_stays_within_a_seed():
@@ -70,6 +80,21 @@ def test_different_configs_are_not_compared():
 def test_repeats_are_planned_from_the_larger_spread():
     runs = [run("loaded", 0.0), run("loaded", 0.1), run("july", 6.0, exact=False)]
     result = compare(runs, delta=2.0)["newton"]
+    result = result["by_metric"]["last_iteration"]
     spread = result["run_to_run_sd"]
     assert spread["all_repeats"]["sd"] > spread["within_condition"]["sd"]
     assert result["repeats_needed_per_condition"] == repeats_needed(spread["all_repeats"]["sd"], 2.0)
+
+
+def test_both_reward_metrics_are_reported():
+    entry = compare([run("idle")], delta=2.0)["newton"]["seeds"][0]["runs"][0]
+    assert entry["last_iteration"] == pytest.approx(29 * 0.05)
+    assert entry["last10_mean"] == pytest.approx(24.5 * 0.05)
+
+
+def test_chi_square_quantiles_and_the_repeat_range():
+    assert chi2_quantile(0.025, 3) == pytest.approx(0.2158, abs=1e-4)
+    assert chi2_quantile(0.975, 3) == pytest.approx(9.3484, abs=1e-4)
+    assert chi2_quantile(0.5, 2) == pytest.approx(1.3863, abs=1e-4)
+    low, high = repeats_range(2.9679, 3, 2.0)
+    assert (low, high) == (12, 481)

@@ -4,12 +4,13 @@ Sampled while a run executes. "Other CPU" is the busy time of all processes outs
 run's process group, from /proc, so the training's own load does not count against it
 (the 1-minute load average cannot separate the two; it is recorded but not judged).
 
-The limits were fixed before any run on an idle machine. Reasons: on 2026-12-21, with
-1-minute loads of 25 to 56 on 24 cores, one PhysX training run took 2 to 3 times as long
-as in July, and the engines slowed unequally. A 10% mean share leaves at least 9 of 10
-cores free for the run and admits ordinary desktop background; the 95th percentile limit
-rejects a long burst that a mean would hide; any other GPU compute process competes for
-the device being timed.
+The limits were fixed before any idle run (and after two stopped sweeps on a loaded
+machine). Reasons: on 2026-12-21, with 1-minute loads of 25 to 56 on 24 logical CPUs
+(12 cores, 24 threads), one PhysX training run took 2 to 3 times as long as in July, and
+the engines slowed unequally. A 10% mean share leaves at least 9 of 10 logical CPUs free
+for the run and admits ordinary desktop background; the 95th percentile limit rejects a
+burst that a mean would hide (nearest rank from above, so one sample in 16 counts); any
+other GPU compute process competes for the device being timed.
 """
 
 from __future__ import annotations
@@ -41,17 +42,52 @@ def busy_ticks() -> int:
     return user + nice + system + irq + softirq + steal
 
 
-def group_ticks(pgid: int) -> int:
-    """CPU time of the processes in one process group, including their reaped children."""
-    total = 0
-    for stat in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            fields = stat.read_text().rsplit(")", 1)[1].split()
-        except OSError:  # the process ended while we were reading
-            continue
-        if int(fields[2]) == pgid:
-            total += sum(int(v) for v in fields[11:15])
-    return total
+RUN_TAG = "PNB_RUN_TAG"  # environment variable that every process of one run inherits
+
+
+def _stat_fields(pid: int) -> list[str] | None:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:  # the process ended while we were reading
+        return None
+
+
+def run_pids(pgid: int, tag: str | None = None) -> set[int]:
+    """Live processes of one run: its process group, its tag, and their descendants.
+
+    The tag and the parent links find children that started a session of their own.
+    """
+    table = {}
+    for entry in Path("/proc").glob("[0-9]*"):
+        fields = _stat_fields(int(entry.name))
+        if fields and fields[0] not in ("Z", "X"):
+            table[int(entry.name)] = (int(fields[1]), int(fields[2]))  # parent, group
+    found = {pid for pid, (_, group) in table.items() if group == pgid}
+    if tag:
+        marker = f"{RUN_TAG}={tag}".encode()
+        for pid in table.keys() - found:
+            try:
+                if marker in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                    found.add(pid)
+            except OSError:
+                continue
+    while more := {pid for pid, (parent, _) in table.items() if parent in found} - found:
+        found |= more
+    return found
+
+
+def group_ticks(pgid: int, tag: str | None = None) -> int:
+    """CPU time of the processes of one run, including their reaped children."""
+    fields = (_stat_fields(pid) for pid in run_pids(pgid, tag))
+    return sum(sum(int(v) for v in f[11:15]) for f in fields if f)
+
+
+def gpu_compute_pids() -> list[int] | None:
+    """Processes computing on the GPU; empty without nvidia-smi, None if it cannot say."""
+    if shutil.which("nvidia-smi") is None:
+        return []
+    apps = _smi("--query-compute-apps=pid")
+    return None if apps is None else [int(row[0]) for row in apps if row[0].isdigit()]
 
 
 def _smi(query: str) -> list[list[str]] | None:
@@ -69,19 +105,17 @@ def _smi(query: str) -> list[list[str]] | None:
     return [[v.strip() for v in line.split(",")] for line in out.stdout.splitlines() if line.strip()]
 
 
-def gpu_sample(pgid: int) -> dict:
+def gpu_sample(pgid: int, tag: str | None = None) -> dict:
     """GPU utilization and clocks, and compute processes that are not part of the run."""
     device = _smi("--query-gpu=utilization.gpu,clocks.sm,clocks.mem,memory.used")
     apps = _smi("--query-compute-apps=pid,used_memory")
     if not device or apps is None:
         return {"other_gpu_processes": None}
     others = []
+    ours = run_pids(pgid, tag)
     for pid, memory in apps:
-        try:
-            if os.getpgid(int(pid)) == pgid:
-                continue
-        except (OSError, ValueError):
-            pass  # not visible to us: it is not ours
+        if pid.isdigit() and int(pid) in ours:
+            continue
         others.append(int(memory) if memory.isdigit() else 0)
     util, sm, mem, used = (float(v) for v in device[0])
     return {
@@ -97,20 +131,24 @@ def gpu_sample(pgid: int) -> dict:
 class Sampler:
     """Collects samples for one process group. Call sample() every SAMPLE_S seconds."""
 
-    def __init__(self, pgid: int):
-        self.pgid = pgid
+    def __init__(self, pgid: int, tag: str | None = None):
+        self.pgid, self.tag = pgid, tag
         self.samples: list[dict] = []
-        self._busy, self._own, self._time = busy_ticks(), group_ticks(pgid), os.times().elapsed
+        self._busy, self._own, self._time = busy_ticks(), group_ticks(pgid, tag), os.times().elapsed
 
     def sample(self) -> None:
-        busy, own, now = busy_ticks(), group_ticks(self.pgid), os.times().elapsed
+        busy, own, now = busy_ticks(), group_ticks(self.pgid, self.tag), os.times().elapsed
         available = (now - self._time) * os.sysconf("SC_CLK_TCK") * os.cpu_count()
         if available <= 0:
             return
         other = max(0.0, (busy - self._busy) - max(0, own - self._own)) / available
         self._busy, self._own, self._time = busy, own, now
         self.samples.append(
-            {"other_cpu_share": min(1.0, other), "load1": os.getloadavg()[0], **gpu_sample(self.pgid)}
+            {
+                "other_cpu_share": min(1.0, other),
+                "load1": os.getloadavg()[0],
+                **gpu_sample(self.pgid, self.tag),
+            }
         )
 
 
@@ -124,7 +162,8 @@ def summarize(samples: list[dict]) -> dict:
         return {
             "min": round(float(np.min(values)), 4),
             "mean": round(float(np.mean(values)), 4),
-            "p95": round(float(np.percentile(values, 95)), 4),
+            # nearest rank from above: a burst is not interpolated away in a short run
+            "p95": round(float(np.percentile(values, 95, method="higher")), 4),
             "max": round(float(np.max(values)), 4),
         }
 

@@ -41,6 +41,7 @@ known-first-party = [
     "divergence",
     "harness",
     "machine_load",
+    "power_check",
     "run_benchmark",
 ]
 

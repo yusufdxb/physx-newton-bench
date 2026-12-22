@@ -83,7 +83,7 @@ else:  # parse_events.py
 class FakeSampler:
     """Synthetic load samples; MACHINE['state'] picks what the next run sees."""
 
-    def __init__(self, pgid):
+    def __init__(self, pgid, tag=None):
         busy = MACHINE["state"] == "busy"
         sample = {"other_cpu_share": 0.6 if busy else 0.02, "load1": 30.0 if busy else 2.0,
                   "other_gpu_processes": 0}  # fmt: skip
@@ -106,6 +106,7 @@ def stub(tmp_path, monkeypatch):
     monkeypatch.setenv("ISAACLAB_PYTHON", str(python))
     monkeypatch.setenv("STUB_TRAINED", str(tmp_path / "trained"))
     monkeypatch.setattr(run_benchmark, "other_gpu_processes", list)
+    monkeypatch.setattr(machine_load, "gpu_compute_pids", lambda: [])
     monkeypatch.setattr(machine_load, "Sampler", FakeSampler)
     monkeypatch.setattr(machine_load, "SAMPLE_S", 0.01)
     monkeypatch.setattr(harness, "YIELD_POLL_S", 0.05)
@@ -188,31 +189,85 @@ def test_resume_after_a_failed_run_repeats_only_the_unfinished_ones(stub):
     assert json.loads((out / "summary.json").read_text())["n_seeds"] == 3
 
 
-@pytest.mark.parametrize("damage", ["short", "config", "log", "exit_code", "load"])
-def test_a_run_that_does_not_check_out_is_repeated(stub, damage):
-    code, first, out = stub("short" if damage == "short" else "crash", target="newton_s0")
-    if damage == "short":
-        assert code == 1  # the analysis refuses the incomplete run
-    else:
-        code, first, out = stub("crash", target="newton_s1")
-        row = next(r for r in (out / "manifest.csv").read_text().splitlines() if r.startswith("newton,0,"))
-        log = Path(row.rsplit(",", 1)[1].replace("$ISAACLAB_PATH", str(out.parent / "isaaclab")))
-        if damage == "config":
-            env = log / "params" / "env.yaml"
-            env.write_text(env.read_text().replace("stiffness: 25.0", "stiffness: 40.0"))
-        elif damage == "log":
-            shutil.rmtree(log)
-        elif damage == "exit_code":
-            text = (out / "manifest.csv").read_text().replace(row, row.replace(",0,", ",0,").replace(
-                "newton_s0,0,", "newton_s0,-9,"))  # fmt: skip
-            (out / "manifest.csv").write_text(text)
-        else:
-            (out / "load" / "newton_s0.json").unlink()
-    before = len(first)
-    code, trained, _ = stub()
+def events(out):
+    return [json.loads(line) for line in (out / "attempts.jsonl").read_text().splitlines()]
+
+
+def rows(out):
+    return (out / "manifest.csv").read_text().splitlines()
+
+
+def test_every_attempt_is_logged_before_launch_and_listed_in_the_summary(stub):
+    stub("crash")
+    code, _, out = stub()
     assert code == 0
-    again = trained[before:]
-    assert "newton_s0" in again and "physx_s0" not in again
+    summary = json.loads((out / "summary.json").read_text())
+    attempts = summary["attempts"]
+    assert [a["run"] for a in attempts] == [*SCHEDULE[:3], *SCHEDULE[2:]]
+    assert attempts[2]["outcome"].startswith("failed") and attempts[3]["outcome"] == "finished"
+    assert "| 3 | newton_s1 | failed: exited |" in (out / "summary.md").read_text()
+    starts = [e for e in events(out) if "started_utc" in e]
+    assert len(starts) == 7 and all(e["experiment"] for e in starts)
+
+
+def test_an_attempt_with_no_end_is_repeated_and_stays_listed(stub):
+    stub("crash")
+    out = stub("crash")[2]
+    log = out / "attempts.jsonl"
+    log.write_text("".join(line + "\n" for line in log.read_text().splitlines()[:-1]))  # power cut
+    code, _, out = stub()
+    assert code == 0
+    outcomes = [a["outcome"] for a in json.loads((out / "summary.json").read_text())["attempts"]]
+    assert "no end recorded" in outcomes
+
+
+DAMAGE = ["row deleted", "row truncated", "load deleted", "load changed", "config", "log gone",
+          "other experiment", "log deleted"]  # fmt: skip
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_a_finished_run_that_was_touched_is_not_repeated(stub, damage, capsys):
+    _, first, out = stub("crash")
+    row = next(r for r in rows(out) if r.startswith("newton,0,"))
+    log = Path(row.rsplit(",", 1)[1].replace("$ISAACLAB_PATH", str(out.parent / "isaaclab")))
+    manifest, load = out / "manifest.csv", out / "load" / "newton_s0.json"
+    if damage == "row deleted":
+        manifest.write_text(manifest.read_text().replace(row + "\n", ""))
+    elif damage == "row truncated":
+        manifest.write_text(manifest.read_text().replace(row, row[:20]))
+    elif damage == "load deleted":
+        load.unlink()
+    elif damage == "load changed":
+        load.write_text(load.read_text().replace("0.02", "0.01"))
+    elif damage == "config":
+        env = log / "params" / "env.yaml"
+        env.write_text(env.read_text().replace("stiffness: 25.0", "stiffness: 40.0"))
+    elif damage == "log gone":
+        shutil.rmtree(log)
+    elif damage == "other experiment":
+        elsewhere = out.parent / "isaaclab/logs/rsl_rl/another_sweep" / log.name
+        shutil.copytree(log, elsewhere)
+        moved = row.replace(row.split("/logs/rsl_rl/")[1].split("/")[0], "another_sweep")
+        manifest.write_text(manifest.read_text().replace(row, moved))
+        attempts = out / "attempts.jsonl"  # even with the log edited to match
+        attempts.write_text(
+            attempts.read_text().replace(f"/{log.parent.name}/{log.name}", f"/another_sweep/{log.name}")
+        )
+    else:
+        (out / "attempts.jsonl").unlink()
+    capsys.readouterr()
+    code, trained, _ = stub()
+    assert code == 3 and trained == first  # nothing was run
+    assert "BENCHMARK" in capsys.readouterr().err
+
+
+def test_an_incomplete_run_is_logged_and_repeated(stub):
+    code, first, out = stub("short", target="newton_s0")
+    assert code == 1 and first == SCHEDULE[:2]
+    assert events(out)[-1]["outcome"] == "incomplete log"
+    assert not any(r.startswith("newton,0,") for r in rows(out))
+    code, trained, _ = stub()
+    assert code == 0 and trained[2:] == SCHEDULE[1:]
 
 
 @pytest.mark.parametrize(
@@ -237,6 +292,7 @@ def test_yield_stops_the_whole_process_group_and_resumes(stub, tmp_path):
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
     assert "newton_s1" not in (out / "manifest.csv").read_text()
+    assert events(out)[-1]["outcome"] == "stopped: yield"
     code, trained, _ = stub(extra=["--yield-command", "false"])
     assert code == 0 and trained[3:] == SCHEDULE[2:]
 

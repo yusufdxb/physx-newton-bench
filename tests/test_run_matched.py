@@ -5,9 +5,12 @@ All files here are synthetic.
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 from conftest import RESOLVED
@@ -30,6 +33,10 @@ if args[0] == "-c":
     sys.exit(0)
 tag, out = args[args.index("--tag") + 1], Path(args[args.index("--outdir") + 1])
 mode = os.environ["STUB_MODE"]
+if mode == "hang":
+    (out.parent.parent / "recorder.pid").write_text(str(os.getpid()))
+    import time
+    time.sleep(600)
 with open(out.parent.parent / "recorded", "a") as handle:
     handle.write(tag + "\n")
 if mode == "crash_late" and tag == "newton_p3":
@@ -45,9 +52,8 @@ x = np.full((steps, 3), float(tag.startswith("newton")) + 1e-6 * int(tag[-1]))
 np.savez(out / f"traj_{{tag}}.npz", root_pos=x, joint_pos=x, joint_vel=x)
 """
 
-# `uv run python SCRIPT ...`: fake the training sweep, run everything else for real.
-UV = r"""#!/bin/sh
-shift 2
+# PNB_PYTHON: fake the training sweep, run everything else for real.
+HARNESS = r"""#!/bin/sh
 case "$1" in *run_benchmark.py) mkdir -p "$3" && : > "$3/run_record.json"; exit 0 ;; esac
 exec {python} "$@"
 """
@@ -67,22 +73,25 @@ def executable(path, text):
 @pytest.fixture
 def run(tmp_path):
     (tmp_path / "bin").mkdir()
-    executable(tmp_path / "bin" / "uv", UV.format(python=sys.executable))
+    harness_python = executable(tmp_path / "bin" / "harness", HARNESS.format(python=sys.executable))
     executable(tmp_path / "bin" / "nvidia-smi", SMI)
     recorder = executable(
         tmp_path / "python",
         RECORDER.format(python=sys.executable, scripts=str(BENCH_DIR / "scripts"), resolved=str(RESOLVED)),
     )
 
-    def go(mode, extra=()):
+    def go(mode, extra=(), background=False):
         env = {
             **os.environ,
             "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
             "ISAACLAB_PATH": str(tmp_path),
             "ISAACLAB_PYTHON": recorder,
+            "PNB_PYTHON": harness_python,
             "STUB_MODE": mode,
         }
         script = ["bash", str(BENCH_DIR / "scripts" / "run_matched.sh"), str(tmp_path / "out"), *extra]
+        if background:
+            return subprocess.Popen(script, env=env, stderr=subprocess.DEVNULL)
         return subprocess.run(script, env=env, capture_output=True, text=True, timeout=300), tmp_path / "out"
 
     assert shutil.which("bash")
@@ -106,16 +115,38 @@ def recorded(out):
     return (out.parent / "recorded").read_text().split()
 
 
-def test_rollouts_resume_where_they_stopped_and_repeat_changed_ones(run):
+def test_rollouts_resume_where_they_stopped(run):
     result, out = run("crash_late")
     assert result.returncode == 1
     first = recorded(out)
     assert first[-1] == "newton_p3"
-    (out / "dynamics" / "traj_physx_p2.npz").write_bytes(b"truncated")
     result, out = run("ok")
     assert result.returncode == 0, result.stderr
     again = recorded(out)[len(first) :]
-    assert again == ["physx_p2", *[f"newton_p{k}" for k in range(3, 9)]]
+    assert again == [f"newton_p{k}" for k in range(3, 9)]
+
+
+@pytest.mark.parametrize("damage", ["changed", "deleted"])
+def test_a_finished_rollout_that_was_touched_is_not_recorded_again(run, damage):
+    result, out = run("crash_late")
+    first = recorded(out)
+    trajectory = out / "dynamics" / "traj_physx_p2.npz"
+    trajectory.write_bytes(b"truncated") if damage == "changed" else trajectory.unlink()
+    result, out = run("ok")
+    assert result.returncode == 3 and recorded(out) == first
+    assert "finished earlier" in result.stderr
+
+
+def test_a_signal_to_the_script_stops_the_recorder(run, tmp_path):
+    result = run("hang", background=True)
+    pid_file = tmp_path / "recorder.pid"
+    for _ in range(300):
+        if pid_file.is_file() and pid_file.read_text():
+            break
+        time.sleep(0.1)
+    result.send_signal(signal.SIGTERM)
+    assert result.wait(timeout=60) == 4
+    assert not Path(f"/proc/{pid_file.read_text()}").exists()
 
 
 def test_yield_is_passed_on_with_its_own_exit_code(run):

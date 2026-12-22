@@ -106,12 +106,13 @@ ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
 | training, 2048 envs, 300 iterations, seeds 0 to 9, leading backend alternates | 10 |
 | open-loop tape, 300 steps: 1 nominal, 8 with initial joint offsets in +-1e-4 rad | 9 |
 
-Fixed before any result was seen:
+The analysis was fixed before the sweep was first started:
 
 - throughput is mean fps per run without the first 10 iterations, as IQM over seeds;
   reward is the last iteration, and the PhysX minus Newton reward difference is the IQM of
   the per-seed differences; all with 95% bootstrap intervals;
-- throughput is reported only if every training run stayed within the idle limits: other
+- added on 2026-12-21, after the two stopped sweeps and before any idle run: throughput
+  is reported only if every training run stayed within the idle limits: other
   processes used at most 10% of CPU on average and 25% at the 95th percentile, and no
   other process computed on the GPU (`scripts/machine_load.py`, with reasons). Otherwise
   the summary says `not reported: machine busy` and lists each run's load. Reward and
@@ -125,12 +126,34 @@ Fixed before any result was seen:
 A reward difference from this rerun compares two matched configurations, not the two
 solvers: solver settings and the `unverifiable` items still differ.
 
-**Stopping and resuming.** The same command continues a stopped sweep. A finished run is
-kept only if it exited 0, logged every iteration and dumped the config that would be
-launched now; a partial run is repeated. A changed commit, code, preset, Isaac Lab or
-package version refuses to resume. With `--yield-command CMD`, `CMD` is polled every 15 s;
-when it exits 0 (or hangs for 30 s) the run's whole process group is stopped and the
-command exits 4. Ctrl-C and SIGTERM stop the process group too.
+**How to read the result.** Added before the full sweep. Two pairs of runs from the
+stopped sweeps had already been seen, and the estimator was left unchanged.
+
+> Seeds label runs; Newton is not reproducible per seed. Intervals include run-to-run
+> variation. Differences under about 4 may be missed. All attempts are listed.
+
+`scripts/power_check.py` (result in `results/power/power_check.json`, a simulation with
+the July between-seed spreads): with 10 runs per engine the 95% interval covers the true
+difference 93% of the time, its median half width is 2.8, and it excludes zero 75% of the
+time for a true difference of 4 and 91% for 5. The seed explains about a third of the
+variance of Newton's final reward (3 degrees of freedom), so pairing by seed adds little.
+
+**Stopping.** With `--yield-command CMD`, `CMD` is polled every 15 s: exit 0 (or a hang of
+30 s) means yield, exit 1 means go on, and any other exit code stops the sweep as an error.
+A yield, or SIGINT, SIGTERM or SIGHUP to the script or a harness, stops every process of
+the current run, including ones that started their own session, and then checks
+`nvidia-smi`. Exit 4 means stopped with the GPU released. Exit 5, with a loud message,
+means that could not be confirmed. If a harness is killed with SIGKILL, the kernel kills
+the simulator process but not helpers it started.
+
+**Resuming.** The same command continues a stopped sweep. Every launch is written to
+`attempts.jsonl` before it starts. A run is finished only if it exited 0, logged every
+iteration and dumped the planned config; unfinished runs are repeated, and every attempt is
+listed in the summary. A finished run is never repeated: if the manifest, its load record
+or its logs no longer agree with the attempt log, or the commit, code, preset, Isaac Lab
+or package versions changed, the sweep is not resumed. The log is a plain file, so this
+guards against mistakes and casual re-running, not against someone who rewrites it or
+starts a new directory.
 
 ### Controlled throughput repeat (not run)
 
@@ -170,18 +193,21 @@ From the Isaac Lab `a4a7602f` and rsl_rl 5.0.1 training path, by reading the cod
 Measured, 2048 envs, both sweeps on a loaded machine
 (`results/load_check/repeats_2026-12-21.json`; the logs behind it are local):
 
-| engine | repeats of seed 0 | result |
-|---|---|---|
-| PhysX | 2 | every logged simulation and learning scalar identical at all 300 iterations |
-| Newton | 2 | 20 scalars differ, from iteration 0; final reward 19.8 and 19.2 |
+| engine | repeats of seed 0 | result | final reward, last iteration (mean of last 10) |
+|---|---|---|---|
+| PhysX | 2 | every logged simulation and learning scalar identical at all 300 iterations | identical |
+| Newton | 2 | 20 scalars differ, from iteration 0 | 20.2 and 20.1 (19.8 and 19.2) |
+
+Newton seed 1 ended at 15.9 here and 22.3 in July with the same config.
 
 So load does not appear in the code path, and PhysX repeated exactly despite different
 iteration timing. An idle run has not been compared yet: one idle PhysX run of seed 0 that
 matches bit for bit would rule out a load effect on it. Newton needs statistics. Including
-the July runs of the same config, the run-to-run spread of final reward (mean of the last
-10 iterations) is about 3.0 with 3 degrees of freedom, so detecting a load difference of
-2.0 takes about 35 idle and 35 loaded repeats. That figure is rough, and roughly 3 hours of
-GPU time (estimate).
+the July runs, the run-to-run spread of the final reward (last iteration, the pre-set
+metric) is about 2.8 with 3 degrees of freedom, so detecting a load difference of 2.0 takes
+about 32 idle and 32 loaded repeats (35 for the mean of the last 10). The spread is so
+poorly known that the 95% range of that number is about 11 to 440 (12 to 480). Treat 35
+and 35, roughly 3 hours of GPU time (estimate), as a first block to re-estimate from.
 
 ```bash
 # one repeat per condition and invocation; use a new directory each time

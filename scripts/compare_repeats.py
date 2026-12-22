@@ -10,12 +10,13 @@ scalar (not Perf/* or wall-clock indexed ones) is compared value by value. Set
 ISAACLAB_PATH, which the manifests refer to.
 
 If all repeats of an engine are bit-identical, a load effect is ruled out for the runs
-compared once they span both conditions. If they are not, the final reward (mean of the
-last 10 iterations) is compared: repeats within one condition give the run-to-run
-spread, and a permutation test on labels within each seed asks whether the conditions
-differ by more than that. The number of repeats needed to see a difference of --delta
-follows from the larger of the within-condition and all-repeat spreads (two-sided 5%,
-80% power, normal approximation; rough while the spread has few degrees of freedom).
+compared once they span both conditions. If they are not, the final reward is compared
+(the last iteration, which is the pre-set metric; the mean of the last 10 is reported
+too): repeats within one condition give the run-to-run spread, and a permutation test on
+labels within each seed asks whether the conditions differ by more than that. The number
+of repeats needed to see a difference of --delta follows from the larger of the
+within-condition and all-repeat spreads (two-sided 5%, 80% power, normal approximation),
+with the range that the 95% interval of the spread allows.
 """
 
 from __future__ import annotations
@@ -31,14 +32,37 @@ from pathlib import Path
 
 from config_validator import canonical, digest, load_yaml, normalize
 
-TAIL = 10
+METRICS = {"last_iteration": 1, "last10_mean": 10}
 REWARD = "Train/mean_reward"
 MAX_EXACT = 200_000
 
 
-def final_reward(scalars: dict) -> float:
-    steps = sorted(scalars[REWARD], key=int)[-TAIL:]
+def final_reward(scalars: dict, tail: int) -> float:
+    steps = sorted(scalars[REWARD], key=int)[-tail:]
     return statistics.fmean(scalars[REWARD][s] for s in steps)
+
+
+def chi2_quantile(p: float, dof: int) -> float:
+    """By bisection on the regularized lower incomplete gamma function."""
+
+    def cdf(x: float) -> float:
+        a, half = dof / 2, x / 2
+        term = total = 1 / a
+        for n in range(1, 2000):
+            term *= half / (a + n)
+            total += term
+        return total * math.exp(a * math.log(half) - half - math.lgamma(a))
+
+    low, high = 1e-9, dof + 50 + 10 * math.sqrt(dof)
+    for _ in range(100):
+        middle = (low + high) / 2
+        low, high = (middle, high) if cdf(middle) < p else (low, middle)
+    return (low + high) / 2
+
+
+def repeats_range(sd: float, dof: int, delta: float) -> list[int]:
+    """Repeats needed at the ends of the 95% interval of the spread (normal data)."""
+    return [repeats_needed(sd * math.sqrt(dof / chi2_quantile(q, dof)), delta) for q in (0.975, 0.025)]
 
 
 def differences(a: dict, b: dict) -> dict:
@@ -116,7 +140,7 @@ def compare(runs: list[dict], delta: float) -> dict:
                     {
                         "source": r["source"],
                         "condition": r["condition"],
-                        "final_reward": final_reward(r["scalars"]),
+                        **{name: final_reward(r["scalars"], tail) for name, tail in METRICS.items()},
                     }
                     for r in group
                 ]
@@ -134,15 +158,9 @@ def compare(runs: list[dict], delta: float) -> dict:
                     spanned |= {r["condition"] for r in exact}
             seeds[seed] = entry
 
-        within, strata = [], []
-        for entry in seeds.values():
-            by_condition: dict[str, list[float]] = {}
-            for r in entry["runs"]:
-                by_condition.setdefault(r["condition"], []).append(r["final_reward"])
-            within += list(by_condition.values())
-            strata.append(by_condition)
-        result = {"seeds": seeds}
         conditions = {r["condition"] for r in mine}
+        result = {"seeds": seeds}
+        by_metric = {name: _spread_and_test(seeds, name, conditions, delta) for name in METRICS}
         if not identical:
             result["verdict"] = "no seed was run twice"
         elif all(identical):
@@ -151,30 +169,46 @@ def compare(runs: list[dict], delta: float) -> dict:
             else:
                 result["verdict"] = f"bit-identical repeats, only under: {', '.join(sorted(spanned))}"
         else:
-            # Repeats within one condition isolate run-to-run spread. All repeats of a seed
-            # also include session and load effects, so the plan uses whichever is larger.
-            every = [[r["final_reward"] for r in e["runs"]] for e in seeds.values()]
-            spreads = {"within_condition": pooled_sd(within), "all_repeats": pooled_sd(every)}
-            result["run_to_run_sd"] = {k: {"sd": sd, "dof": dof} for k, (sd, dof) in spreads.items()}
-            sd = max((sd for sd, _ in spreads.values() if sd), default=None)
             result["delta"] = delta
-            result["repeats_needed_per_condition"] = repeats_needed(sd, delta) if sd else None
-            tested = None
-            if conditions >= {"idle", "loaded"}:  # other labels only inform the spread
-                tested = permutation_p([{k: s[k] for k in ("idle", "loaded") if k in s} for s in strata])
-            result["test"] = tested
+            result["by_metric"] = by_metric
+            primary = by_metric["last_iteration"]
+            tested = primary["test"]
             if not tested or tested.get("p") is None:
                 result["verdict"] = "not bit-reproducible; load effect not testable with these runs"
             elif tested["p"] < 0.05:
                 result["verdict"] = "not bit-reproducible; idle and loaded differ more than repeats do"
             else:
-                short = result["repeats_needed_per_condition"]
+                short = primary["repeats_needed_per_condition"]
                 result["verdict"] = (
                     "not bit-reproducible; no load effect detected "
                     f"(this does not exclude one; {short} repeats per condition needed for delta {delta})"
                 )
         report[backend] = result
     return report
+
+
+def _spread_and_test(seeds: dict, metric: str, conditions: set, delta: float) -> dict:
+    within, every, strata = [], [], []
+    for entry in seeds.values():
+        by_condition: dict[str, list[float]] = {}
+        for r in entry["runs"]:
+            by_condition.setdefault(r["condition"], []).append(r[metric])
+        within += list(by_condition.values())
+        every.append([r[metric] for r in entry["runs"]])
+        strata.append(by_condition)
+    # Repeats within one condition isolate run-to-run spread. All repeats of a seed also
+    # include session and load effects, so the plan uses whichever is larger.
+    spreads = {"within_condition": pooled_sd(within), "all_repeats": pooled_sd(every)}
+    sd, dof = max((s for s in spreads.values() if s[0]), default=(None, 0))
+    test = None
+    if conditions >= {"idle", "loaded"}:  # other labels only inform the spread
+        test = permutation_p([{k: s[k] for k in ("idle", "loaded") if k in s} for s in strata])
+    return {
+        "run_to_run_sd": {k: {"sd": s, "dof": d} for k, (s, d) in spreads.items()},
+        "repeats_needed_per_condition": repeats_needed(sd, delta) if sd else None,
+        "repeats_needed_95_range": repeats_range(sd, dof, delta) if sd else None,
+        "test": test,
+    }
 
 
 def _identity(env: dict, agent: dict) -> tuple[str, int, str]:

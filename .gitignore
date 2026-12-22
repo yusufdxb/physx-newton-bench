@@ -9,3 +9,7 @@ ivf-results/
 __pycache__/
 *.pyc
 results/matched_run/
+results/idle_*/
+results/loaded_*/
+results/throughput_idle/
+results/live_check/

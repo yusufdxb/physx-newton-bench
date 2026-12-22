@@ -33,11 +33,15 @@ ignore = ["B008"]
 [tool.ruff.lint.isort]
 known-first-party = [
     "analyze_matched",
+    "compare_repeats",
     "analyze_cross_eval",
     "compare_runtime_contracts",
     "compare_semantic_configs",
     "config_validator",
     "divergence",
+    "harness",
+    "machine_load",
+    "power_check",
     "run_benchmark",
 ]
 

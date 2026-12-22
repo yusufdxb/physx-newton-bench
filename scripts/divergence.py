@@ -28,6 +28,10 @@ import numpy as np
 FACTOR = 10.0
 FLOOR = 1e-4  # rad, rad/s or m: below this a gap is not worth attributing
 CONTROL_DT = 0.02  # s, sim.dt 0.005 x decimation 4
+NOT_EQUIVALENCE = (
+    "Not equivalence: in these rollouts the cross-engine gap was not told apart from each "
+    "engine's own spread. That does not show the engines behave the same."
+)
 SIGNALS = ("root_pos", "joint_pos", "joint_vel")
 
 
@@ -81,7 +85,9 @@ def excess(
     baseline = np.max(within, axis=0)
     over = np.flatnonzero((cross > factor * baseline) & (cross > floor))
     rates = [rate for d in within if (rate := _rate(d, dt, floor)) is not None]
+    note = {} if over.size else {"note": NOT_EQUIVALENCE}
     return {
+        **note,
         "status": "exceeds_baseline" if over.size else "within_baseline",
         "first_excess_step": int(over[0]) if over.size else None,
         "fraction_of_steps_over": float(over.size / len(cross)),

@@ -1,0 +1,165 @@
+{
+  "newton": {
+    "by_metric": {
+      "last10_mean": {
+        "repeats_needed_95_range": [
+          12,
+          481
+        ],
+        "repeats_needed_per_condition": 35,
+        "run_to_run_sd": {
+          "all_repeats": {
+            "dof": 3,
+            "sd": 2.9678777537001637
+          },
+          "within_condition": {
+            "dof": 1,
+            "sd": 0.41119773645405894
+          }
+        },
+        "test": null
+      },
+      "last_iteration": {
+        "repeats_needed_95_range": [
+          11,
+          442
+        ],
+        "repeats_needed_per_condition": 32,
+        "run_to_run_sd": {
+          "all_repeats": {
+            "dof": 3,
+            "sd": 2.845913555299137
+          },
+          "within_condition": {
+            "dof": 1,
+            "sd": 0.09264753957143534
+          }
+        },
+        "test": null
+      }
+    },
+    "delta": 2.0,
+    "scope": {
+      "exploratory": true,
+      "note": "Few repeats of one configuration on one GPU. Not a property of the engine in general.",
+      "num_envs": [
+        2048
+      ],
+      "repeats": 5,
+      "software": {
+        "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+        "preset": "matched_without_dr",
+        "versions": {
+          "isaaclab": "4.5.22",
+          "isaaclab_newton": "0.5.9",
+          "isaaclab_physx": "0.5.11",
+          "mujoco-warp": "3.5.0.2",
+          "newton": "1.0.0",
+          "rsl-rl-lib": "5.0.1",
+          "torch": "2.10.0+cu128",
+          "warp-lang": "1.12.0"
+        }
+      }
+    },
+    "seeds": {
+      "0": {
+        "bit_identical": false,
+        "differing_tags": 20,
+        "first_differing_iteration": 0,
+        "runs": [
+          {
+            "condition": "loaded",
+            "last10_mean": 19.811229133605956,
+            "last_iteration": 20.192995071411133,
+            "source": "pnb-sweep-partial/newton_s0"
+          },
+          {
+            "condition": "loaded",
+            "last10_mean": 19.229707717895508,
+            "last_iteration": 20.06197166442871,
+            "source": "pnb-sweep-partial2/newton_s0"
+          },
+          {
+            "condition": "july",
+            "last10_mean": 21.5123386,
+            "last_iteration": 22.566177,
+            "source": "results10.csv/newton_s0"
+          }
+        ]
+      },
+      "1": {
+        "runs": [
+          {
+            "condition": "loaded",
+            "last10_mean": 15.304754829406738,
+            "last_iteration": 15.881049156188965,
+            "source": "pnb-sweep-partial/newton_s1"
+          },
+          {
+            "condition": "july",
+            "last10_mean": 22.1765494,
+            "last_iteration": 22.25667,
+            "source": "results10.csv/newton_s1"
+          }
+        ]
+      }
+    },
+    "verdict": "not bit-reproducible; load effect not testable with these runs"
+  },
+  "physx": {
+    "scope": {
+      "exploratory": true,
+      "note": "Few repeats of one configuration on one GPU. Not a property of the engine in general.",
+      "num_envs": [
+        2048
+      ],
+      "repeats": 3,
+      "software": {
+        "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+        "preset": "matched_without_dr",
+        "versions": {
+          "isaaclab": "4.5.22",
+          "isaaclab_newton": "0.5.9",
+          "isaaclab_physx": "0.5.11",
+          "mujoco-warp": "3.5.0.2",
+          "newton": "1.0.0",
+          "rsl-rl-lib": "5.0.1",
+          "torch": "2.10.0+cu128",
+          "warp-lang": "1.12.0"
+        }
+      }
+    },
+    "seeds": {
+      "0": {
+        "bit_identical": true,
+        "differing_tags": 0,
+        "first_differing_iteration": null,
+        "runs": [
+          {
+            "condition": "loaded",
+            "last10_mean": 28.161245155334473,
+            "last_iteration": 28.306764602661133,
+            "source": "pnb-sweep-partial/physx_s0"
+          },
+          {
+            "condition": "loaded",
+            "last10_mean": 28.161245155334473,
+            "last_iteration": 28.306764602661133,
+            "source": "pnb-sweep-partial2/physx_s0"
+          }
+        ]
+      },
+      "1": {
+        "runs": [
+          {
+            "condition": "loaded",
+            "last10_mean": 26.652046394348144,
+            "last_iteration": 27.262100219726562,
+            "source": "pnb-sweep-partial/physx_s1"
+          }
+        ]
+      }
+    },
+    "verdict": "bit-identical repeats, only under: loaded"
+  }
+}

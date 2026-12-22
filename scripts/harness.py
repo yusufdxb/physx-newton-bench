@@ -78,14 +78,15 @@ def atomic_write(path: Path, data: str | bytes) -> None:
     checkpoint("after write", path)
 
 
-def disk_shortage(*paths: Path) -> str | None:
+def disk_shortage(*paths: Path, minimum: float = 0.0) -> str | None:
     """A message if any of the file systems is below the minimum free space."""
+    need = max(MIN_FREE_GIB, minimum)
     for path in paths:
         while not path.exists():
             path = path.parent
         free = shutil.disk_usage(path).free / 2**30
-        if free < MIN_FREE_GIB:
-            return f"only {free:.1f} GiB free at {path}, need {MIN_FREE_GIB}"
+        if free < need:
+            return f"only {free:.1f} GiB free at {path}, need {need:g}"
     return None
 
 

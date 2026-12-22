@@ -29,9 +29,29 @@ N_BOOT = 10_000
 # Added before the full sweep, with two pairs from stopped sweeps already seen. The
 # estimator was not changed. Numbers: scripts/power_check.py.
 READING = (
-    "Seeds label runs; Newton is not reproducible per seed. Intervals include run-to-run "
+    "Seeds label runs; in the few repeats of this configuration so far, Newton did not reproduce "
+    "per seed (exploratory, not a property of the engine). Intervals include run-to-run "
     "variation. Differences under about 4 may be missed. All attempts are listed."
 )
+DETECTABLE_REWARD = 4.0  # what 10 runs per engine reliably detect, see scripts/power_check.py
+
+
+def resolution(value: float, ci: list[float] | None, *, null: float, detectable: float | None = None) -> str:
+    """What a result does and does not show. A null result is never read as equality."""
+    if ci is None:
+        return "Not resolved by this experiment: fewer than 3 seeds, so there is no interval."
+    if ci[0] <= null <= ci[1]:
+        return (
+            f"Not resolved by this experiment: the 95% interval includes {null:g}. "
+            "This does not show that the two engines are equivalent."
+        )
+    text = f"The 95% interval excludes {null:g} in this experiment."
+    if detectable is not None and abs(value - null) < detectable:
+        text += (
+            f" The difference is below the about {detectable:g} that 10 runs per engine reliably "
+            "detect, so read it with caution."
+        )
+    return text
 
 
 class UnmatchedError(Exception):
@@ -122,6 +142,8 @@ def summarize(run_dir: Path, preset: dict) -> dict:
     }
     ratio = lambda i: iqm(q["training_fps"][i]) / iqm(p["training_fps"][i])  # noqa: E731
     difference = p["final_reward"] - q["final_reward"]
+    ratio_value, ratio_ci = ratio(np.arange(n)) if idle else None, bootstrap(n, ratio) if idle else None
+    reward_value, reward_ci = iqm(difference), bootstrap(n, lambda i: iqm(difference[i]))
     return {
         "record": record,
         "warmup_iterations_excluded": WARMUP_ITERATIONS,
@@ -131,11 +153,14 @@ def summarize(run_dir: Path, preset: dict) -> dict:
         "idle_limits": LIMITS,
         "load": loads,
         "newton_over_physx_training_fps": (
-            {"value": ratio(np.arange(n)), "ci95": bootstrap(n, ratio)} if idle else None
+            {"value": ratio_value, "ci95": ratio_ci, "reading": resolution(ratio_value, ratio_ci, null=1.0)}
+            if idle
+            else None
         ),
         "physx_minus_newton_final_reward": {
-            "iqm": iqm(difference),
-            "ci95": bootstrap(n, lambda i: iqm(difference[i])),
+            "iqm": reward_value,
+            "ci95": reward_ci,
+            "reading": resolution(reward_value, reward_ci, null=0.0, detectable=DETECTABLE_REWARD),
         },
         "reading_this": READING,
         "attempts": [
@@ -176,10 +201,15 @@ def render(summary: dict) -> str:
     ratio, diff = summary["newton_over_physx_training_fps"], summary["physx_minus_newton_final_reward"]
     lines.append("")
     if idle:
-        lines.append(f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}")
+        lines += [
+            f"Newton / PhysX training fps: {fmt(ratio['value'], ratio['ci95'], 2)}",
+            ratio["reading"],
+            "",
+        ]
     lines += (
         [
             f"PhysX - Newton final reward (IQM of paired seeds): {fmt(diff['iqm'], diff['ci95'], 2)}",
+            diff["reading"],
             "",
             "## Machine load per run",
             "",

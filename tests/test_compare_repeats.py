@@ -98,3 +98,9 @@ def test_chi_square_quantiles_and_the_repeat_range():
     assert chi2_quantile(0.5, 2) == pytest.approx(1.3863, abs=1e-4)
     low, high = repeats_range(2.9679, 3, 2.0)
     assert (low, high) == (12, 481)
+
+
+def test_every_engine_result_carries_its_scope():
+    scope = compare([run("loaded"), run("loaded")], delta=2.0)["newton"]["scope"]
+    assert scope["exploratory"] and "Not a property of the engine" in scope["note"]
+    assert scope["repeats"] == 2

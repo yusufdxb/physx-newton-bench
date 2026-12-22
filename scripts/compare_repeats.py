@@ -183,6 +183,15 @@ def compare(runs: list[dict], delta: float) -> dict:
                     "not bit-reproducible; no load effect detected "
                     f"(this does not exclude one; {short} repeats per condition needed for delta {delta})"
                 )
+        envs = sorted({r["num_envs"] for r in mine if r.get("num_envs")})
+        software = [r["software"] for r in mine if r.get("software")]
+        result["scope"] = {
+            "exploratory": True,
+            "note": "Few repeats of one configuration on one GPU. Not a property of the engine in general.",
+            "num_envs": envs,
+            "software": software[0] if software else None,
+            "repeats": sum(len(s["runs"]) for s in seeds.values()),
+        }
         report[backend] = result
     return report
 
@@ -232,7 +241,8 @@ def read_run(log_dir: Path, condition: str, source: str) -> dict:
     }
     return {
         "backend": backend, "seed": seed, "config": config, "condition": condition,
-        "source": source, "scalars": scalars, "exact": True,
+        "source": source, "scalars": scalars, "exact": True, "software": None,
+        "num_envs": params["env"]["scene"]["num_envs"],
     }  # fmt: skip
 
 
@@ -244,10 +254,16 @@ def read_sweep(path: Path, condition: str, isaaclab: str) -> list[dict]:
         rows = [r for r in csv.DictReader(handle) if r["exit_code"] == "0"]
     # <checkout>/results/<sweep>/training: name the checkout, or two sweeps look alike
     name = path.resolve().parents[2].name if path.name == "training" else path.name
-    return [
+    record_path = manifest.with_name("run_record.json")
+    record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else {}
+    software = {k: record[k] for k in ("preset", "isaaclab_commit", "versions") if k in record}
+    runs = [
         read_run(Path(r["log_dir"].replace("$ISAACLAB_PATH", isaaclab)), condition, f"{name}/{r['run_name']}")
         for r in rows
     ]
+    for run in runs:
+        run["software"] = software or None
+    return runs
 
 
 def read_reward_csv(path: Path, params: Path, condition: str) -> list[dict]:
@@ -296,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out_json.parent.mkdir(parents=True, exist_ok=True)
         args.out_json.write_text(text + "\n", encoding="utf-8")
     for backend, result in report.items():
-        print(f"[REPEATS] {backend}: {result['verdict']}")
+        print(f"[REPEATS] {backend} (exploratory, this configuration only): {result['verdict']}")
     return 0
 
 

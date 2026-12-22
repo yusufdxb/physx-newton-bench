@@ -39,6 +39,28 @@
       }
     },
     "delta": 2.0,
+    "scope": {
+      "exploratory": true,
+      "note": "Few repeats of one configuration on one GPU. Not a property of the engine in general.",
+      "num_envs": [
+        2048
+      ],
+      "repeats": 5,
+      "software": {
+        "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+        "preset": "matched_without_dr",
+        "versions": {
+          "isaaclab": "4.5.22",
+          "isaaclab_newton": "0.5.9",
+          "isaaclab_physx": "0.5.11",
+          "mujoco-warp": "3.5.0.2",
+          "newton": "1.0.0",
+          "rsl-rl-lib": "5.0.1",
+          "torch": "2.10.0+cu128",
+          "warp-lang": "1.12.0"
+        }
+      }
+    },
     "seeds": {
       "0": {
         "bit_identical": false,
@@ -85,6 +107,28 @@
     "verdict": "not bit-reproducible; load effect not testable with these runs"
   },
   "physx": {
+    "scope": {
+      "exploratory": true,
+      "note": "Few repeats of one configuration on one GPU. Not a property of the engine in general.",
+      "num_envs": [
+        2048
+      ],
+      "repeats": 3,
+      "software": {
+        "isaaclab_commit": "a4a7602f29e755e2673fe0022ea35566df6dd7d5",
+        "preset": "matched_without_dr",
+        "versions": {
+          "isaaclab": "4.5.22",
+          "isaaclab_newton": "0.5.9",
+          "isaaclab_physx": "0.5.11",
+          "mujoco-warp": "3.5.0.2",
+          "newton": "1.0.0",
+          "rsl-rl-lib": "5.0.1",
+          "torch": "2.10.0+cu128",
+          "warp-lang": "1.12.0"
+        }
+      }
+    },
     "seeds": {
       "0": {
         "bit_identical": true,

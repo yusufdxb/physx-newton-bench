@@ -149,8 +149,9 @@ per-joint sinusoids; 6.0 s), actions remapped to canonical joint order per
 backend. Scripts: `record_dynamics.py`, `compare_dynamics.py`. Raw:
 `results/pillar1/`.
 
-- **Both backends replayed deterministically across our repeats** (two
-  recordings per backend): same-backend divergence is exactly 0.0 m / 0.0 rad,
+- **Each backend reproduced itself exactly in our repeats** (two recordings per
+  backend, one environment, this software and one GPU; exploratory, not a property of
+  either engine): same-backend divergence is exactly 0.0 m / 0.0 rad,
   so the cross-backend gap is not RNG or harness noise. A bit-identical repeat
   does **not** show how far a tiny state difference grows through contact, so the
   late-time magnitudes below cannot be separated from ordinary sensitive

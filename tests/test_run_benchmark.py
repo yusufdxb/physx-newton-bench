@@ -42,6 +42,7 @@ def write_params(out, mutate):
         text = Path({resolved!r}, f"{{kind}}_{{backend}}.yaml").read_text()
         text = text.replace("seed: 0", f"seed: {{seed}}")
         text = text.replace("max_iterations: 300", "max_iterations: " + option("--max_iterations"))
+        text = text.replace("num_envs: 2048", "num_envs: " + option("--num_envs"))
         if backend == "newton" and mutate and kind == "env":
             text = text.replace("decimation: 4", "decimation: 2")
         if mode == "seed_drift" and seed != "0" and kind == "env":
@@ -59,6 +60,10 @@ elif script.endswith("train.py"):
     attempt = len(list(root.glob("*"))) if root.exists() else 0
     run = (root / f"t{{attempt:03d}}_{{option('--run_name')}}").resolve()
     write_params(run / "params", mode == "drift")
+    (run / "iterations").write_text(option("--max_iterations"))
+    if pause := os.environ.get("STUB_SLEEP"):  # long enough to be stopped, with a GPU process
+        Path(os.environ["STUB_GPU"]).write_text(str(os.getpid()))
+        time.sleep(float(pause))
     target = os.environ.get("STUB_TARGET") == option("--run_name")
     if target and mode == "short":
         (run / "iterations").write_text("7")
@@ -163,7 +168,7 @@ def test_matched_sweep_alternates_arms_and_excludes_warmup(stub, preset):
     summary = json.loads((out / "summary.json").read_text())
     assert summary["arms"]["physx"]["training_fps"]["per_seed"] == [100, 101, 102]
     assert summary["newton_over_physx_training_fps"]["value"] == pytest.approx(201 / 101)
-    assert set(summary["physx_minus_newton_final_reward"]) == {"iqm", "ci95"}
+    assert set(summary["physx_minus_newton_final_reward"]) == {"iqm", "ci95", "reading"}
     low, high = summary["newton_over_physx_training_fps"]["ci95"]
     assert low <= 201 / 101 <= high
     assert str(out.parent) not in (out / "params" / "s0" / "env_physx.yaml").read_text()
@@ -390,3 +395,29 @@ def test_pooling_check_compares_seed_normalized_hashes():
     ]:
         with pytest.raises(analyze_matched.UnmatchedError):
             analyze_matched.require_one_config(planned, dumped)
+
+
+@pytest.mark.parametrize(
+    ("value", "ci", "words"),
+    [
+        (0.5, [-2.3, 3.1], "Not resolved by this experiment"),
+        (0.0, [0.0, 0.0], "Not resolved by this experiment"),
+        (6.0, None, "Not resolved by this experiment"),
+        (2.0, [0.5, 3.5], "read it with caution"),
+        (6.0, [3.0, 9.0], "excludes 0"),
+    ],
+)
+def test_a_null_or_small_result_is_never_read_as_equivalence(value, ci, words):
+    text = analyze_matched.resolution(value, ci, null=0.0, detectable=4.0)
+    assert words in text and "equal" not in text.replace(
+        "does not show that the two engines are equivalent", ""
+    )
+
+
+def test_the_reading_sits_next_to_the_result_in_the_summary(stub):
+    out = stub()[2]
+    summary = json.loads((out / "summary.json").read_text())
+    reading = summary["physx_minus_newton_final_reward"]["reading"]
+    lines = (out / "summary.md").read_text().splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("PhysX - Newton final reward"))
+    assert lines[at + 1] == reading

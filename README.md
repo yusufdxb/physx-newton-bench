@@ -15,9 +15,9 @@ Three things are measured:
    seeds per backend).
 2. **Learning**: reward curves from the committed run, reported as IQM over 10
    seeds with 95% bootstrap CIs, for the two arms as configured.
-3. **Dynamics equivalence**: an open-loop probe showing both backends replay
-   deterministically (repeat divergence exactly 0.0), quantifying their
-   cross-backend divergence on the same asset,
+3. **Dynamics equivalence**: an open-loop probe. In two repeats per backend of this
+   one-environment rollout on one GPU, each backend reproduced itself exactly (exploratory,
+   specific to this setup). It quantifies their cross-backend divergence on the same asset,
    and documenting two migration footguns (joint-ordering mismatch, joint-drive
    gain representation).
 
@@ -129,14 +129,20 @@ solvers: solver settings and the `unverifiable` items still differ.
 **How to read the result.** Added before the full sweep. Two pairs of runs from the
 stopped sweeps had already been seen, and the estimator was left unchanged.
 
-> Seeds label runs; Newton is not reproducible per seed. Intervals include run-to-run
-> variation. Differences under about 4 may be missed. All attempts are listed.
+> Seeds label runs; in the few repeats of this configuration so far, Newton did not
+> reproduce per seed (exploratory, not a property of the engine). Intervals include
+> run-to-run variation. Differences under about 4 may be missed. All attempts are listed.
+
+An interval that includes zero, or a difference below what 10 runs per engine can detect,
+does not show equivalence. `summary.md` says so next to each result, as `Not resolved by
+this experiment`. The registered design is unchanged: 10 runs per engine, same estimator.
 
 `scripts/power_check.py` (result in `results/power/power_check.json`, a simulation with
 the July between-seed spreads): with 10 runs per engine the 95% interval covers the true
 difference 93% of the time, its median half width is 2.8, and it excludes zero 75% of the
 time for a true difference of 4 and 91% for 5. The seed explains about a third of the
-variance of Newton's final reward (3 degrees of freedom), so pairing by seed adds little.
+variance of Newton's final reward in the repeats seen so far (3 degrees of freedom), so
+pairing by seed adds little here.
 
 **Stopping.** With `--yield-command CMD`, `CMD` is polled every 15 s: exit 0 (or a hang of
 30 s) means yield, exit 1 means go on, and any other exit code stops the sweep as an error.
@@ -195,7 +201,13 @@ From the Isaac Lab `a4a7602f` and rsl_rl 5.0.1 training path, by reading the cod
   `constraint.py:178`), so their order depends on GPU thread scheduling. This is a likely
   but untested reason for Newton's differences below.
 
-Measured, 2048 envs, both sweeps on a loaded machine
+**Exploratory.** The repeatability findings below come from very few repeats of one
+configuration: `Isaac-Velocity-Flat-Unitree-Go2-v0`, 2048 envs, Isaac Lab `a4a7602f`,
+Isaac Lab PhysX 0.5.11, Newton 1.0.0, mujoco-warp 3.5.0.2, warp 1.12.0, torch 2.10.0, one
+GPU. They do not show that PhysX is deterministic or that Newton is nondeterministic in
+general.
+
+Both sweeps ran on a loaded machine
 (`results/load_check/repeats_2026-12-21.json`; the logs behind it are local):
 
 | engine | repeats of seed 0 | result | final reward, last iteration (mean of last 10) |
@@ -205,9 +217,10 @@ Measured, 2048 envs, both sweeps on a loaded machine
 
 Newton seed 1 ended at 15.9 here and 22.3 in July with the same config.
 
-So load does not appear in the code path, and PhysX repeated exactly despite different
-iteration timing. An idle run has not been compared yet: one idle PhysX run of seed 0 that
-matches bit for bit would rule out a load effect on it. Newton needs statistics. Including
+So load does not appear in the code path, and in this configuration the two PhysX repeats
+were identical despite different iteration timing. An idle run has not been compared yet: one idle PhysX run of seed 0 that
+matches bit for bit would rule out a load effect for this configuration. Newton, which did
+not repeat here, needs statistics. Including
 the July runs, the run-to-run spread of the final reward (last iteration, the pre-set
 metric) is about 2.8 with 3 degrees of freedom, so detecting a load difference of 2.0 takes
 about 32 idle and 32 loaded repeats (35 for the mean of the last 10). The spread is so
@@ -222,6 +235,31 @@ uv run python scripts/run_benchmark.py --seeds 0 --out-dir results/loaded_s0_1
 ISAACLAB_PATH=/path/to/IsaacLab uv run --with tensorboard python scripts/compare_repeats.py \
   --sweep idle=results/idle_s0_1 --sweep loaded=results/loaded_s0_1 --out-json repeats.json
 ```
+
+### Live check before the sweep (not run)
+
+Interrupt, yield, resume, attempt log, low-disk stop and GPU release with the real
+simulator, on an otherwise idle GPU:
+
+```bash
+ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python \
+  uv run python scripts/live_check.py
+```
+
+| step | expected harness exit |
+|---|---|
+| 1 low disk (minimum raised) | 4, nothing launched |
+| 2 `--yield-command` during a run | 4, GPU released |
+| 3 SIGINT to `run_matched.sh` | 4, GPU released |
+| 4 the same command, to the end | 0, attempt log and summary list all 4 attempts |
+| 5 once more | 0, nothing launched |
+
+The script exits 0 only if every check passes (1 if one fails, 3 if it cannot start, for
+example because the GPU is in use). It uses seed 0, 256 envs and 100 iterations, writes to
+a new directory under `results/live_check/`, and logs under `livecheck_*` in Isaac Lab. The
+real sweep cannot pick these up: it uses another directory, and a resume refuses another
+seed list or iteration count. Roughly 10 minutes (an estimate, not measured). Its numbers
+are not results.
 
 ## Reproducing the July stock run
 

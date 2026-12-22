@@ -271,7 +271,7 @@ def gate_pair(out: Path, preset: dict, seed: int, planned: dict, args: argparse.
 def run(args: argparse.Namespace) -> int:
     preset = load_yaml(args.preset)
     args.seeds = args.seeds if args.seeds is not None else preset["seeds"]
-    args.experiment_name = f"pnb_{preset['name']}_{time.strftime('%Y%m%dT%H%M%S')}"
+    args.experiment_name = f"{args.experiment_prefix}_{preset['name']}_{time.strftime('%Y%m%dT%H%M%S')}"
 
     if args.plan:
         for backend, seed in schedule(args.seeds):
@@ -333,7 +333,7 @@ def run(args: argparse.Namespace) -> int:
     for backend, seed in todo:
         name = f"{backend}_s{seed}"
         check_stop()
-        if shortage := disk_shortage(out, isaaclab / "logs"):
+        if shortage := disk_shortage(out, isaaclab / "logs", minimum=args.min_free_gib):
             say(f"[BENCHMARK] stop before {name}: {shortage}; free space and run again")
             return EXIT_YIELDED
         if yield_requested(args.yield_command):
@@ -420,6 +420,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-iterations", type=int, default=None)
     parser.add_argument("--run-timeout", type=float, default=1800.0, help="seconds per training run")
     parser.add_argument("--hardware-label", default="single consumer NVIDIA GPU")
+    parser.add_argument("--experiment-prefix", default="pnb", help="names the Isaac Lab log directory")
+    parser.add_argument("--min-free-gib", type=float, default=0.0, help="can only raise the minimum")
     parser.add_argument("--yield-command", help="shell command; exit 0 means stop now and free the GPU")
     parser.add_argument("--require-idle", action="store_true", help="only keep runs within the idle limits")
     mode = parser.add_mutually_exclusive_group()

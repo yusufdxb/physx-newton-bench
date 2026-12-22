@@ -4,6 +4,18 @@ Details behind the [README](../README.md): the matched sweep first, then the unm
 
 ## Matched sweep
 
+Where the README figures come from (files in `results/matched_sweep/`):
+
+| Figure | Value | Source and calculation |
+|---|---|---|
+| Reward per engine, IQM [95% CI] | PhysX 26.2 [24.4, 27.8], Newton 17.6 [15.7, 21.5] | `training.json`, `arms`: IQM of the 10 final rewards |
+| Reward difference | 8.5 [3.8, 11.2] | `training.json`, `physx_minus_newton`: IQM of the 10 per-seed differences, so it is not exactly 26.2 minus 17.6 |
+| Difference without seeds 0 and 1 | 8.61 [1.96, 12.29] | `training.json`, `without_seeds_known_before`: the same over seeds 2 to 9 |
+| "Almost entirely linear-velocity tracking" | 7.50 of a mean gap of 7.49 | reward-term table below; the other terms sum to about zero |
+| Final policies, each on its own engine | 12.1 [6.5, 14.5] | `evaluation.json`, `own_engine`: IQM of the 10 per-seed differences |
+| Differences under about 4 may be missed | 75% power at 4 | `results/power/power_check.json`, explained in [HARNESS](HARNESS.md) |
+| July speed and memory | table in the July section below | means and IQMs, also in [report.md](../report.md) |
+
 Rewards are still rising at 300 iterations (mean gain from iteration 249 to 299: PhysX +4.6, Newton +3.7).
 The training curves overlap at iteration 100 (gap -0.07 [-0.28, 0.31]) and separate afterwards: 1.4 at 150, 3.4 at 200,
 7.3 at 250 (IQM of paired seeds).

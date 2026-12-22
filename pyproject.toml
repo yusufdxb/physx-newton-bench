@@ -38,6 +38,7 @@ known-first-party = [
     "compare_semantic_configs",
     "config_validator",
     "divergence",
+    "machine_load",
     "run_benchmark",
 ]
 

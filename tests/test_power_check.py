@@ -24,8 +24,8 @@ def test_the_reading_text_is_supported():
     assert rows["2.0"]["share_excluding_zero"] < 0.5  # well under 4: usually missed
     assert 0.7 < rows["4.0"]["share_excluding_zero"] < 0.85 < rows["5.0"]["share_excluding_zero"]
     assert "under about 4" in analyze_matched.READING
-    readme = " ".join((BENCH_DIR / "README.md").read_text().replace("\n> ", "\n").split())
-    assert analyze_matched.READING in readme
+    harness = " ".join((BENCH_DIR / "docs" / "HARNESS.md").read_text().replace("\n> ", "\n").split())
+    assert analyze_matched.READING in harness
 
 
 def test_load_limits_reject_one_busy_sample_in_sixteen():

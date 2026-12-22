@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Matched training sweep, then perturbed open-loop rollouts (see README).
+# Matched training sweep, then perturbed open-loop rollouts (see docs/HARNESS.md).
 # Usage: run_matched.sh [OUT_DIR] [--yield-command CMD]
 # The same command continues a stopped sweep. Exit 4: yielded or signalled, run it again
 # later. Exit 5: stopped, but the GPU could not be confirmed released.

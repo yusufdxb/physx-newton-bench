@@ -468,11 +468,11 @@ def test_analysis_refuses_to_pool_seeds_that_differ_from_the_planned_config(stub
     assert not (out / "summary.json").exists()
 
 
-def test_readme_describes_what_the_summary_prints():
-    readme = " ".join((analyze_matched.Path(__file__).parents[1] / "README.md").read_text().split())
+def test_harness_doc_describes_what_the_summary_prints():
+    harness = " ".join((analyze_matched.Path(__file__).parents[1] / "docs" / "HARNESS.md").read_text().split())
     null = analyze_matched.resolution(0.5, [-1.0, 2.0], null=0.0, detectable=4.0)
     small = analyze_matched.resolution(2.0, [0.5, 3.5], null=0.0, detectable=4.0)
     assert "Not resolved" in null and "Not resolved" not in small
     for phrase in ("Not resolved by this experiment", "so read it with caution"):
-        assert phrase in readme and (phrase in null or phrase in small)
-    assert "a difference below what 10 runs per engine can detect, does not show" not in readme
+        assert phrase in harness and (phrase in null or phrase in small)
+    assert "a difference below what 10 runs per engine can detect, does not show" not in harness

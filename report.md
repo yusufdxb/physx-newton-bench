@@ -203,8 +203,8 @@ Cross-backend and sim-to-real transfer require re-validation.
 
 `scripts/run_benchmark.py` refuses to train an unmatched PhysX/Newton pair. The matched
 10-seed sweep ran to completion on 2026-12-22. Its result, its limits, the exploratory
-checkpoint evaluation and the contact observations are in the README under
-"Matched result" (files in `results/matched_sweep/`). Nothing in sections 1 to 4 was
+checkpoint evaluation and the contact observations are in the [README](README.md) and
+[docs/RESULTS.md](docs/RESULTS.md) (files in `results/matched_sweep/`). Nothing in sections 1 to 4 was
 produced with the gate: those numbers come from unmatched July runs. No matched
 throughput has been measured.
 

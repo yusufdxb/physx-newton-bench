@@ -1,4 +1,4 @@
-"""The committed matched-sweep files agree with each other and with the README."""
+"""The committed matched-sweep files agree with each other, the README and docs/RESULTS.md."""
 
 import csv
 import json
@@ -10,6 +10,7 @@ from report_matched_sweep import paired, training
 
 RESULTS = BENCH_DIR / "results" / "matched_sweep"
 README = " ".join((BENCH_DIR / "README.md").read_text().split())
+DETAILS = " ".join((BENCH_DIR / "docs" / "RESULTS.md").read_text().split())
 
 
 def load(name):
@@ -50,7 +51,9 @@ def test_evaluation_comparisons_follow_from_the_per_seed_returns():
         committed = result["physx_minus_newton_trained"][name]
         assert fresh["ci95"] == pytest.approx(committed["ci95"])
         low, high = committed["ci95"]
-        assert f"{committed['iqm_difference']:.1f} [{low:.1f}, {high:.1f}]" in README
+        text = f"{committed['iqm_difference']:.1f} [{low:.1f}, {high:.1f}]"
+        assert text in DETAILS
+        assert name != "own_engine" or text in README  # the README quotes the primary comparison
     assert result["exploratory"] and result["episodes_per_checkpoint_and_engine"] == 256
 
 
@@ -62,15 +65,15 @@ def test_published_files_carry_no_paths_or_throughput():
     assert load("provenance.json")["throughput"] == "not reported: machine busy"
 
 
-def test_readme_states_the_row_limit_and_fall_rates_that_the_files_hold():
+def test_results_doc_states_the_row_limit_and_fall_rates_that_the_files_hold():
     limit = load("provenance.json")["newton_nefc_overflow"]
-    assert f"configured {limit['njmax_configured']}, {limit['njmax_in_effect']} in effect" in README
+    assert f"configured {limit['njmax_configured']}, {limit['njmax_in_effect']} in effect" in DETAILS
     assert all(run["rows_needed_max"] > limit["njmax_in_effect"] for run in limit["runs"].values())
     groups = load("evaluation.json")["groups"].values()
     means = [sum(g["fall_rate"]) / 10 for g in groups]
     worst = max(max(g["fall_rate"]) for g in groups)
-    assert f"{min(means):.1%} to {max(means):.1%} of episodes" in README
-    assert f"checkpoints reach {worst:.1%}" in README
+    assert f"{min(means):.1%} to {max(means):.1%} of episodes" in DETAILS
+    assert f"checkpoints reach {worst:.1%}" in DETAILS
 
 
 def test_matched_result_comes_before_the_july_numbers():

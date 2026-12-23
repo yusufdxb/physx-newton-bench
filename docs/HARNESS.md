@@ -221,3 +221,59 @@ a new directory under `results/live_check/`, and logs under `livecheck_*` in Isa
 real sweep cannot pick these up: it uses another directory, and a resume refuses another
 seed list or iteration count. Roughly 10 minutes (an estimate, not measured). Its numbers
 are not results.
+
+## Method in brief
+
+1. Same task (`Isaac-Velocity-Flat-Unitree-Go2-v0`), same learning algorithm, 2048 robots in parallel, 300 training iterations.
+2. Every setting that both engines share must be equal; a [config gate](#matched-config-gate) refuses to train otherwise.
+3. Ten runs per engine with seeds 0 to 9, the leading engine alternating.
+4. The analysis was fixed before the sweep: the reward of the last iteration, summarized by the interquartile mean (IQM, the mean of the middle half) with a 95% bootstrap interval.
+5. The final policies were then evaluated without exploration noise, on both engines (exploratory).
+
+## Reproduce
+
+Without a GPU or Isaac Lab, recompute the published reward result and evaluation comparisons and check the config gate:
+
+```bash
+uv sync
+uv run pytest
+uv run python scripts/config_validator.py --params-dir configs/resolved              # matched: exit 0
+uv run python scripts/config_validator.py --params-dir results/strengthen/params     # July configs: refused, exit 2
+uv run python scripts/run_benchmark.py --plan                                        # print the runs
+```
+
+`tests/test_matched_results.py` starts from `training_curves.csv` and the per-seed returns in `results/matched_sweep/`.
+The raw logs, event files and checkpoints are not published.
+
+Rerun the matched sweep (Isaac Lab `a4a7602f`, with `tensorboard` in its environment), then evaluate and report:
+
+```bash
+export ISAACLAB_PATH=/path/to/IsaacLab ISAACLAB_PYTHON=/path/to/venv/bin/python
+scripts/run_matched.sh results/matched_run
+uv run python scripts/run_eval.py --sweep results/matched_run --out-dir results/eval_run
+uv run --with tensorboard python scripts/report_matched_sweep.py \
+  --sweep results/matched_run --eval results/eval_run --out-dir results/matched_sweep
+```
+
+The sweep refuses to train unless the two arms match, and it can be stopped and resumed. The gate, the analysis rules
+fixed before the sweep, resuming, machine load and the live check are in [docs/HARNESS.md](HARNESS.md).
+
+Rerun the July stock configs with the same two variables set:
+
+```bash
+./scripts/run_strengthen.sh   # env capture, preflight, probe sweep, 10-seed training (~35 min)
+./scripts/run_pillar1.sh      # open-loop dynamics probe (~5 min)
+python3 scripts/compare_semantic_configs.py --fail-on-unsafe
+python3 scripts/analyze_strengthen.py   # tables and figures from raw artifacts
+```
+
+The committed `results/strengthen/env_capture.txt` records a different, later environment and does not describe the July
+runs; their versions are in [report.md](../report.md).
+
+## Layout and next steps
+
+- `scripts/`: sweep harness, config gate, probes, analysis. `configs/`: matched preset and resolved configs.
+  `results/`: committed artifacts. [`report.md`](../report.md): the July writeup.
+- The config gate uses the validity layer of [ivf](https://github.com/yusufdxb/ivf).
+- Open: a throughput repeat on an idle machine, a longer matched run for final performance, tuned memory buffers, and
+  per-backend tuning with a transfer evaluation.

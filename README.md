@@ -38,7 +38,7 @@ uv run pytest
 uv run python scripts/config_validator.py --params-dir configs/resolved
 ```
 
-Rerunning the sweep needs Isaac Lab 3.0 and an NVIDIA GPU ([steps](docs/HARNESS.md#reproduce)).
+The full test run takes several minutes. Rerunning the sweep needs Isaac Lab 3.0 and an NVIDIA GPU ([steps](docs/HARNESS.md#reproduce)).
 
 ## Evidence
 

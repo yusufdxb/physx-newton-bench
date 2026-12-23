@@ -33,10 +33,12 @@ def test_training_result_is_recomputed_from_the_committed_curves():
         assert fresh[key]["ci95"] == pytest.approx(committed[key]["ci95"])
     assert fresh["seeds_favouring_newton"] == [4, 6]
     result = committed["physx_minus_newton"]
+    low, high = result["ci95"]
     assert (
-        f"IQM difference {result['iqm_difference']:.1f}, 95% interval {result['ci95'][0]:.1f} to "
-        f"{result['ci95'][1]:.1f}, 10 seeds" in README
+        f"IQM difference {result['iqm_difference']:.1f}, 95% interval {low:.1f} to {high:.1f}, 10 seeds"
+        in DETAILS
     )
+    assert f"{result['iqm_difference']:.1f} ({low:.1f} to {high:.1f})" in README
 
 
 def test_evaluation_comparisons_follow_from_the_per_seed_returns():
@@ -53,7 +55,10 @@ def test_evaluation_comparisons_follow_from_the_per_seed_returns():
         low, high = committed["ci95"]
         text = f"{committed['iqm_difference']:.1f} [{low:.1f}, {high:.1f}]"
         assert text in DETAILS
-        assert name != "own_engine" or text in README  # the README quotes the primary comparison
+        # the README quotes the primary comparison
+        assert (
+            name != "own_engine" or f"{committed['iqm_difference']:.1f} ({low:.1f} to {high:.1f})" in README
+        )
     assert result["exploratory"] and result["episodes_per_checkpoint_and_engine"] == 256
 
 
@@ -77,10 +82,11 @@ def test_results_doc_states_the_row_limit_and_fall_rates_that_the_files_hold():
 
 
 def test_matched_result_comes_before_the_july_numbers():
-    text = (BENCH_DIR / "README.md").read_text()
+    text = (BENCH_DIR / "docs" / "RESULTS.md").read_text()
     july = text.index("## July 2026 runs: stock configs, NOT matched")
-    assert text.index("## Matched result") < july < text.index("247,140")
+    assert text.index("## Matched sweep") < july < text.index("247,140")
     assert "477,471" not in text[:july] and "committed run" not in text
+    assert "247,140" not in README and "477,471" not in README  # unmatched numbers stay off the front page
 
 
 def test_the_cited_live_check_record_is_committed():
